@@ -39,7 +39,7 @@ def matrix(transform):
     return result
 
 
-def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False):
+def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False, board_thickness_m=0.0):
     k, d = model
     seed_pixels = projection(grid, np.linalg.inv(seed), k, d) if seed is not None else None
     frames = []
@@ -68,7 +68,7 @@ def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False):
     cam_from_board = np.eye(4)
     cam_from_board[:3, :3] = cv2.Rodrigues(rvec)[0]
     cam_from_board[:3, 3] = tvec.ravel()
-    board_from_cam = np.linalg.inv(cam_from_board)
+    board_top_from_cam = np.linalg.inv(cam_from_board)
     pixels_fit = projection(grid, cam_from_board, k, d)
     holdout_errors = np.concatenate([
         np.linalg.norm(corners[VALIDATE] - pixels_fit[VALIDATE], axis=1)
@@ -83,7 +83,7 @@ def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False):
     xy = cv2.undistortPoints(np.column_stack((u, v)).astype(float).reshape(-1, 1, 2), k, d).reshape(-1, 2)
     rays = np.column_stack((xy, np.ones(len(u))))
     depth = np.stack([depth[v, u] for _, _, depth in frames[1:]])
-    projected_height_mm = depth * (rays @ board_from_cam[2, :3]) + 1000 * board_from_cam[2, 3]
+    projected_height_mm = depth * (rays @ board_top_from_cam[2, :3]) + 1000 * board_top_from_cam[2, 3]
     height_pct = np.percentile(projected_height_mm[depth > 0], [5, 50, 95])
     overlay = rgb.copy()
     for idx, pt in enumerate(ref):
@@ -91,7 +91,14 @@ def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False):
     for idx in (0, 7, 40, 47):
         x, y = np.rint(ref[idx]).astype(int)
         cv2.putText(overlay, str(idx), (x + 4, y - 4), cv2.FONT_HERSHEY_SIMPLEX, .45, (0, 60, 255), 1)
-    cv2.imwrite(str(out / f"{role}_board.png"), overlay)
+    if out is not None:
+        cv2.imwrite(str(out / f"{role}_board.png"), overlay)
+
+    # Compensate backing-board thickness: board top is at z = +board_thickness_m above bare table (z = 0)
+    T_table_from_board_top = np.eye(4)
+    T_table_from_board_top[2, 3] = float(board_thickness_m)
+    table_from_cam = T_table_from_board_top @ board_top_from_cam
+
     info = dict(
         board_frames=len(frames),
         heldout_corners_per_frame=int(VALIDATE.sum()),
@@ -100,11 +107,33 @@ def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False):
         inter_frame_corner_drift_p95_px=float(np.percentile(stability, 95)),
         board_depth_nonzero_pct=float(100 * np.mean(depth > 0)),
         board_normal_depth_error_mm_p05_p50_p95=height_pct.tolist(),
-        board_from_optical=board_from_cam.tolist(),
+        board_thickness_m=float(board_thickness_m),
+        board_top_from_optical=board_top_from_cam.tolist(),
+        board_from_optical=table_from_cam.tolist(),
         corner_order_uses_reference=seed is not None,
         operator_reversed_order=flip,
     )
-    return info, board_from_cam @ optical_from_link
+    return info, table_from_cam @ optical_from_link
+
+
+def fit_board_camera_single_frame(rgb, depth, k, d, pitch_m=0.020, seed_board_from_optical=None,
+                                  optical_from_link=None, flip=False, board_thickness_m=0.0):
+    """Offline/single-frame helper (used by calibration tests and static snapshot diagnostics)."""
+    grid = UNIT_GRID * float(pitch_m)
+    opt_from_link = np.eye(4) if optical_from_link is None else np.asarray(optical_from_link, dtype=float)
+    # Repeat clean view for multi-exposure compatibility inside fit()
+    samples = [(rgb, depth) for _ in range(4)]
+    return fit(
+        "offline",
+        samples,
+        (np.asarray(k, dtype=float).reshape(3, 3), np.asarray(d, dtype=float).ravel()),
+        seed_board_from_optical,
+        opt_from_link,
+        None,
+        grid,
+        flip=flip,
+        board_thickness_m=board_thickness_m,
+    )
 
 
 def main():
@@ -112,14 +141,21 @@ def main():
     parser.add_argument("out", type=Path, help="New directory for the fit and corner overlays")
     parser.add_argument("reference", type=Path, help="Saved board orientation reference")
     parser.add_argument("--pitch-mm", type=float, required=True, help="Physically checked square pitch")
+    parser.add_argument("--board-thickness-mm", type=float, default=0.0,
+                        help="MDF backing-board thickness in mm (shifts jenga_table z=0 down to bare table)")
+    parser.add_argument("--keep-frame-on-board", action="store_true",
+                        help="Keep jenga_table z=0 on top of the checkerboard even if --board-thickness-mm > 0")
     parser.add_argument("--roles", nargs="+", choices=ROLES, default=ROLES)
     parser.add_argument("--flip", action="append", choices=ROLES, default=[],
                         help="Reverse this camera's corner order after checking corner 0 in its overlay")
     args = parser.parse_args()
     if not np.isfinite(args.pitch_mm) or args.pitch_mm <= 0:
         parser.error("--pitch-mm must be positive and finite")
+    if not np.isfinite(args.board_thickness_mm) or abs(args.board_thickness_mm) > 50:
+        parser.error("--board-thickness-mm must be finite and within +/-50 mm (signed: + = board top ABOVE the bare table)")
     if len(set(args.roles)) != len(args.roles) or set(args.flip) - set(args.roles):
         parser.error("Roles must be unique and --flip must name a selected role")
+    board_thickness_m = 0.0 if args.keep_frame_on_board else (args.board_thickness_mm * 0.001)
     out, roles = args.out, args.roles
     out.mkdir(parents=True, exist_ok=False)
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
@@ -164,7 +200,8 @@ def main():
         deadline = time.monotonic() + 22
         while time.monotonic() < deadline and (len(info) < len(roles) or min(map(len, samples.values())) < 7):
             rclpy.spin_once(node, timeout_sec=.15)
-        result = dict(parent="jenga_table", pitch_m=args.pitch_mm * .001, transforms={},
+        result = dict(parent="jenga_table", pitch_m=args.pitch_mm * .001,
+                      board_thickness_m=board_thickness_m, transforms={},
                       unoriented_transforms={}, diagnostics={}, errors={})
         for role in roles:
             try:
@@ -177,8 +214,11 @@ def main():
                 if not optical or any(rgb.shape[:2] != (camera.height, camera.width) for rgb, _ in samples[role]):
                     raise RuntimeError("CameraInfo frame or image size does not match RGB-D")
                 tr = buffer.lookup_transform(optical, link, Time()).transform
-                seed = np.asarray(seeds[role]["board_from_optical"]) if role in seeds else None
-                diagnostic, board_from_link = fit(role, samples[role], model, seed, matrix(tr), out, grid, role in args.flip)
+                seed = np.asarray(seeds[role].get("board_top_from_optical", seeds[role]["board_from_optical"])) if role in seeds else None
+                diagnostic, board_from_link = fit(
+                    role, samples[role], model, seed, matrix(tr), out, grid, role in args.flip,
+                    board_thickness_m=board_thickness_m,
+                )
                 target = "transforms" if seed is not None else "unoriented_transforms"
                 result[target][link] = board_from_link.tolist()
                 result["diagnostics"][role] = diagnostic
