@@ -1,6 +1,7 @@
 """Display-only ROS 2 Jazzy node wrapping the shared wp3_live core (ZERO MoveIt/robot-actuation calls)."""
 from __future__ import annotations
 
+import array
 import gc
 import hashlib
 import json
@@ -24,7 +25,7 @@ from scipy.spatial.transform import Rotation
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Point
 from sensor_msgs.msg import CameraInfo, Image, Imu, JointState
-from std_msgs.msg import Header, String
+from std_msgs.msg import Header, String, UInt8MultiArray
 from tf2_ros import Buffer, TransformListener
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 from visualization_msgs.msg import Marker, MarkerArray
@@ -52,9 +53,13 @@ from wp3_live.dwell_gate import WristDwellGate  # noqa: E402
 from wp3_live.calib_check import CalibrationMonitor, transform_delta  # noqa: E402
 from wp3_live.fusion_tracker import StreamWatchdog, tracker_from_config  # noqa: E402
 from wp3_live.geometry_cache import CameraModelCache, StaticTFCache  # noqa: E402
+from wp3_live.gpu_boundary_generator import AsyncBoundaryWorker, GPUBoundaryGenerator  # noqa: E402
+from wp3_live.gpu_env_stitcher import AsyncStitchWorker, MultiViewEnvironmentStitcher, epoch_tag  # noqa: E402
 from wp3_live.gpu_mask_worker import AsyncMaskWorker, SAM2MaskChallenger  # noqa: E402
+from wp3_live.gpu_object_detector import AsyncDetectorWorker, GPUObjectDetector  # noqa: E402
 from wp3_live.io_worker import AsyncIOArtifactWriter  # noqa: E402
 from wp3_live.overlay import render_overlay  # noqa: E402
+from wp3_live.rocm_venv_bridge import select_gpu_backend  # noqa: E402
 
 configure_single_thread_libs()
 
@@ -84,6 +89,9 @@ class WP3LivePerceptionNode(Node):
     def __init__(self, *, parameter_overrides=None) -> None:
         self._io_writer = None
         self._mask_worker = None
+        self._detector_worker = None
+        self._boundary_worker = None
+        self._env_stitcher = None
         self._pair_gc = None
         self._gc_frozen = False
         self._gc_we_disabled = False
@@ -99,6 +107,13 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("rate_hz", 15.0)
         self.declare_parameter("enable_gpu_mask_worker", False)
         self.declare_parameter("sam2_weights_path", "")
+        self.declare_parameter("enable_gpu_stitcher", False)
+        self.declare_parameter("stitcher_mode", "splats")
+        self.declare_parameter("stitcher_stride", 2)
+        self.declare_parameter("enable_gpu_detector", False)
+        self.declare_parameter("detector_weights_path", "")
+        self.declare_parameter("enable_gpu_boundaries", False)
+        self.declare_parameter("gpu_mode", "auto")   # auto | on (GPU required, else startup failure) | off
         # V3.1: frame skipping re-publishes cached geometry, so it is opt-in.
         self.declare_parameter("enable_temporal_skip", False)
         # V3.1: the live default is the V2 path. The ROS parameter wins over the JSON profile for this switch.
@@ -180,6 +195,37 @@ class WP3LivePerceptionNode(Node):
             if ch.available:
                 self._mask_worker = AsyncMaskWorker(ch)
 
+        self._stitcher_mode = str(self.get_parameter("stitcher_mode").value) or "splats"
+        self._gpu_report = {"mode": "off", "active": "none", "reason": "V4 pipeline disabled"}
+        use_gpu_flag = False
+        any_v4 = any(bool(self.get_parameter(p).value)
+                     for p in ("enable_gpu_stitcher", "enable_gpu_detector", "enable_gpu_boundaries"))
+        if any_v4:
+            self._gpu_report = select_gpu_backend(str(self.get_parameter("gpu_mode").value))
+            if not self._gpu_report.get("ok"):
+                msg = f"--gpu {self._gpu_report.get('mode')} requested but unavailable: {self._gpu_report.get('reason')}"
+                self.get_logger().fatal(msg)
+                raise SystemExit(msg)
+            use_gpu_flag = bool(self._gpu_report.get("use_gpu"))
+            self.get_logger().info(
+                f"V4 backend: {self._gpu_report.get('active')} (mode {self._gpu_report.get('mode')}"
+                f"{', FALLBACK: ' + self._gpu_report.get('reason', '') if self._gpu_report.get('fallback') else ''})")
+        self._stitch_seq = 0
+        if bool(self.get_parameter("enable_gpu_stitcher").value):
+            self._env_stitcher = AsyncStitchWorker(MultiViewEnvironmentStitcher(
+                use_gpu=use_gpu_flag,
+                stride=int(self.get_parameter("stitcher_stride").value),
+            ))
+        if bool(self.get_parameter("enable_gpu_detector").value):
+            det_w = str(self.get_parameter("detector_weights_path").value) or None
+            self._detector_worker = AsyncDetectorWorker(
+                GPUObjectDetector(weights_path=det_w, use_gpu=use_gpu_flag)
+            )
+        if bool(self.get_parameter("enable_gpu_boundaries").value):
+            self._boundary_worker = AsyncBoundaryWorker(
+                GPUBoundaryGenerator(use_gpu=use_gpu_flag)
+            )
+
         self.save_dir = Path(save_dir_str) if save_dir_str else None
         if self.save_dir is not None:
             self.save_dir.mkdir(parents=True, exist_ok=True)
@@ -228,6 +274,9 @@ class WP3LivePerceptionNode(Node):
         self._cached_robot_links: tuple[float, dict] | None = None
         self._epoch_id = 0
         self._has_joint_states = False
+        self._latest_q6: list[float] | None = None
+        self._latest_drive: float = 0.0
+        self._last_gpu_telemetry: dict[str, Any] = {}
         self._last_triggered_stamp_ns = -1
         self._last_tick_end_ns = 0
         self._min_trigger_gap_ns = int(0.80e9 / rate_hz)
@@ -258,6 +307,9 @@ class WP3LivePerceptionNode(Node):
         self.pub_detections = self.create_publisher(Detection3DArray, "/wp3_live/detections3d", 10)
         self.pub_markers = self.create_publisher(MarkerArray, "/wp3_live/markers", 10)
         self.pub_overlay = self.create_publisher(Image, "/wp3_live/overlay", 1)
+        self.pub_stitched = self.create_publisher(UInt8MultiArray, "/wp3_live/stitched_cloud_bin", 2)
+        self.pub_gpu_dets = self.create_publisher(String, "/wp3_live/gpu_detections", 5)
+        self.pub_boundaries = self.create_publisher(String, "/wp3_live/object_boundaries", 5)
 
         self.create_timer(1.0 / rate_hz, self._tick, callback_group=self._tick_cb_group)
         if self.event_driven_wakeup:
@@ -302,6 +354,11 @@ class WP3LivePerceptionNode(Node):
         self._has_joint_states = True
         s = _stamp_ns(msg.header.stamp) * 1e-9
         self.dwell_gate.push_joint_state(s if s > 0 else self._now_s(), np.asarray(msg.position, dtype=np.float64))
+        pos = dict(zip(msg.name, msg.position))
+        jnames = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+        if all(n in pos for n in jnames):
+            self._latest_q6 = [float(pos[n]) for n in jnames]
+            self._latest_drive = float(pos.get("drive_joint", 0.0))
 
     def _on_gyro(self, msg: Imu) -> None:
         s = _stamp_ns(msg.header.stamp) * 1e-9
@@ -598,6 +655,64 @@ class WP3LivePerceptionNode(Node):
         if self.third_ns:
             cam_health["third"]["cut_status"] = epoch.evidence_log.get("third_cut_status", "unavailable")
             cam_health["third"]["cut_verdicts"] = epoch.evidence_log.get("third_cut_verdicts", {})
+
+        # V4 optional GPU 3-camera stitcher + dual lightweight models (advisory/visual, never blocks 15 Hz)
+        stitched = None
+        if self._env_stitcher is not None and (wrist_vi is not None or side_vi is not None or third_vi is not None):
+            T_tw = self._lookup_mat(self.cfg.frame_id, "world", static=True)
+            self._stitch_seq += 1
+            # hand the latest views to the background stitcher; never wait for it inside the 15 Hz tick
+            self._env_stitcher.submit(
+                {"wrist": wrist_vi, "tripod": side_vi, "third": third_vi},
+                seq=self._stitch_seq, stamp_ns=int(getattr(epoch, "stamp_ns", 0) or self.get_clock().now().nanoseconds),
+                calib_epoch=epoch_tag(self.cfg.calib_epoch),
+                q6=self._latest_q6, drive_joint=self._latest_drive, T_frame_world=T_tw,
+                frame_id=self.cfg.frame_id, mode=self._stitcher_mode,
+            )
+            done = self._env_stitcher.poll()
+            if done is not None:
+                stitched, pkt, seq, st_ns = done
+                msg_pc = UInt8MultiArray()
+                msg_pc.data = array.array("B", pkt)
+                self.pub_stitched.publish(msg_pc)
+                self._last_gpu_telemetry.update({
+                    "stitcher_ms": stitched.latency_ms,
+                    "stitcher_backend": stitched.backend,
+                    "stitched_points": int(len(stitched.pts_xyz)),
+                    "masked_robot_points": int(stitched.masked_robot_points),
+                    "stitch_seq": seq, "stitch_dropped": self._env_stitcher.dropped,
+                    "stitch_frame_age_ms": round((self.get_clock().now().nanoseconds - st_ns) / 1e6, 1),
+                    "per_view_points": stitched.per_view_counts,
+                    "calibration_epoch_tag": epoch_tag(self.cfg.calib_epoch),
+                    "gpu": {k: v for k, v in self._gpu_report.items() if k != "probe"},
+                })
+        if stitched is not None:
+            if self._detector_worker is not None:
+                self._detector_worker.submit(
+                    self._epoch_id, self.cfg.calib_epoch, stitched.pts_xyz, stitched.rgb_u8,
+                    {"wrist": wrist_vi, "tripod": side_vi, "third": third_vi}, tuple(tracks),
+                )
+                det_res = self._detector_worker.poll(self.cfg.calib_epoch)
+                if det_res is not None:
+                    self._last_gpu_telemetry["detector_ms"] = det_res.get("latency_ms", 0.0)
+                    self._last_gpu_telemetry["detector_backend"] = det_res.get("backend", "none")
+                    self.pub_gpu_dets.publish(String(data=json.dumps(det_res)))
+                    gdets = det_res.get("detections", [])
+                else:
+                    gdets = []
+            else:
+                gdets = []
+            if self._boundary_worker is not None:
+                self._boundary_worker.submit(
+                    self._epoch_id, self.cfg.calib_epoch, stitched.pts_xyz,
+                    tuple(tracks), gdets, tuple(epoch.ambiguous_clusters), ext_masks or [],
+                )
+                bnd_res = self._boundary_worker.poll(self.cfg.calib_epoch)
+                if bnd_res is not None:
+                    self._last_gpu_telemetry["boundary_ms"] = bnd_res.get("latency_ms", 0.0)
+                    self._last_gpu_telemetry["boundary_backend"] = bnd_res.get("backend", "none")
+                    self.pub_boundaries.publish(String(data=json.dumps(bnd_res)))
+
         # V3.1: stamp publication after compute, so publish - observation shows the real processing delay
         # (tick start is kept separately as tick_start_ns in the health message).
         publish_ns = self.get_clock().now().nanoseconds
@@ -621,6 +736,7 @@ class WP3LivePerceptionNode(Node):
             "fallback_mode": epoch.fallback_mode,
             "camera_health": cam_health,
             "stage_timings_ms": epoch.stage_timings_ms,
+            "gpu_telemetry": self._last_gpu_telemetry,
         })))
 
         header = Header(frame_id=self.cfg.frame_id, stamp=self.get_clock().now().to_msg())
@@ -734,6 +850,15 @@ class WP3LivePerceptionNode(Node):
         if getattr(self, "_mask_worker", None) is not None:
             self._mask_worker.stop()
             self._mask_worker = None
+        if getattr(self, "_env_stitcher", None) is not None:
+            self._env_stitcher.stop()
+            self._env_stitcher = None
+        if getattr(self, "_detector_worker", None) is not None:
+            self._detector_worker.stop()
+            self._detector_worker = None
+        if getattr(self, "_boundary_worker", None) is not None:
+            self._boundary_worker.stop()
+            self._boundary_worker = None
         if getattr(self, "_io_writer", None) is not None:
             self._io_writer.stop()
             self._io_writer = None

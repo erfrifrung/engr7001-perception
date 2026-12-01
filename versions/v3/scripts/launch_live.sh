@@ -26,6 +26,11 @@ Options:
   --retire-on-observed-free on|off  V3.2 retire unseen blocks only on empty heightmap (default: config)
   --merge-overlapping on|off   V3.2 merge same-layer duplicate tracks (default: config)
   --event-wakeup on|off        Trigger compute immediately on synced frame-pair arrival (default: on)
+  --v4 on|off                  V4 3-camera stitched cloud + geometry detections + boundaries (default: off = V3.2)
+  --gpu auto|on|off            V4 backend: on = ROCm GPU REQUIRED (node refuses to start without a working device),
+                               auto = GPU if a timed device test passes else CPU (reported), off = CPU.
+                               --gpu on|auto also turns --v4 on. (default: auto)
+  --stitch-mode splats|mesh    Stitched environment representation (default: splats)
 Stop with Ctrl+C (SIGINT); Wait 1 s for JSONL flush.
 HELP
     exit 0
@@ -57,6 +62,9 @@ TF_REFRESH_S="1.0"
 RETIRE_FREE=""
 MERGE_OVLP=""
 EVENT_WAKEUP="true"
+GPU_PIPELINE="false"
+GPU_MODE="auto"
+STITCH_MODE="splats"
 
 onoff() { case "$1" in on|true|1) echo true ;; off|false|0) echo false ;; *) echo "expected on|off, got $1" >&2; exit 2 ;; esac; }
 
@@ -79,6 +87,14 @@ while [[ $# -gt 0 ]]; do
         --retire-on-observed-free) RETIRE_FREE="$(onoff "$2")"; shift 2 ;;
         --merge-overlapping) MERGE_OVLP="$(onoff "$2")"; shift 2 ;;
         --event-wakeup) EVENT_WAKEUP="$(onoff "$2")"; shift 2 ;;
+        --v4) GPU_PIPELINE="$(onoff "$2")"; shift 2 ;;
+        --gpu) case "$2" in
+                   on|true|1) GPU_MODE=on; GPU_PIPELINE=true ;;
+                   auto) GPU_MODE=auto; GPU_PIPELINE=true ;;
+                   off|false|0) GPU_MODE=off ;;
+                   *) echo "--gpu expects auto|on|off, got $2" >&2; exit 2 ;;
+               esac; shift 2 ;;
+        --stitch-mode) case "$2" in splats|mesh) STITCH_MODE="$2" ;; *) echo "--stitch-mode splats|mesh" >&2; exit 2 ;; esac; shift 2 ;;
         *) echo "Unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -96,7 +112,7 @@ set -u
 export PYTHONPATH="$IMPL_ROOT:${PYTHONPATH:-}"
 mkdir -p "$SAVE_DIR"
 
-echo "Launching wp3_live_node (policy=$POLICY, config=$CONFIG, v3=$V3, temporal_skip=$TSKIP, cal_check=$CAL_CHECK, wakeup=$EVENT_WAKEUP, save_dir=$SAVE_DIR)"
+echo "Launching wp3_live_node (policy=$POLICY, config=$CONFIG, v3=$V3, v4=$GPU_PIPELINE gpu=$GPU_MODE, temporal_skip=$TSKIP, cal_check=$CAL_CHECK, wakeup=$EVENT_WAKEUP, save_dir=$SAVE_DIR)"
 echo "Stop cleanly with Ctrl+C."
 ros2 launch wp3_live_perception wp3_live.launch.py \
     policy:="$POLICY" \
@@ -116,4 +132,9 @@ ros2 launch wp3_live_perception wp3_live.launch.py \
     tracker_merge_overlapping:="$MERGE_OVLP" \
     retire_on_observed_free:="$RETIRE_FREE" \
     event_driven_wakeup:="$EVENT_WAKEUP" \
+    enable_gpu_stitcher:="$GPU_PIPELINE" \
+    stitcher_mode:="$STITCH_MODE" \
+    enable_gpu_detector:="$GPU_PIPELINE" \
+    enable_gpu_boundaries:="$GPU_PIPELINE" \
+    gpu_mode:="$GPU_MODE" \
     2>&1 | tee "$SAVE_DIR/live_node.log"
