@@ -229,6 +229,11 @@ class MultiViewEnvironmentStitcher:
 
         self._torch = None
         self._device = None
+        self._rays_cache: dict[tuple[int, int, int, int], Any] = {}
+        self._bounds_min_t = None
+        self._bounds_max_t = None
+        self._roi_min_t = None
+        self._roi_max_t = None
         self.backend = 'cpu_numpy'
         if use_gpu and importlib.util.find_spec('torch') is not None:
             try:
@@ -236,6 +241,10 @@ class MultiViewEnvironmentStitcher:
                 if torch.cuda.is_available():
                     self._torch = torch
                     self._device = torch.device('cuda')
+                    self._bounds_min_t = torch.as_tensor(self.bounds_min, dtype=torch.float32, device=self._device)
+                    self._bounds_max_t = torch.as_tensor(self.bounds_max, dtype=torch.float32, device=self._device)
+                    self._roi_min_t = torch.as_tensor(self.roi_min, dtype=torch.float32, device=self._device)
+                    self._roi_max_t = torch.as_tensor(self.roi_max, dtype=torch.float32, device=self._device)
                     hip = getattr(torch.version, 'hip', None)
                     self.backend = 'torch_rocm' if hip else 'torch_gpu'
                 else:
@@ -244,6 +253,98 @@ class MultiViewEnvironmentStitcher:
                     self.backend = 'torch_cpu'
             except Exception:
                 self._torch = None
+
+    def _get_rays_torch(self, rays_f32: np.ndarray, role: str):
+        s = self.stride
+        key = (role, int(rays_f32.shape[0]), int(rays_f32.shape[1]), s, float(rays_f32[0, 0, 0]))
+        cached = self._rays_cache.get(key)
+        if cached is not None:
+            return cached
+        r_sub = np.ascontiguousarray(rays_f32[::s, ::s], dtype=np.float32)
+        rt = self._torch.as_tensor(r_sub, dtype=self._torch.float32, device=self._device)
+        self._rays_cache[key] = rt
+        return rt
+
+    def _extract_view_torch(self, role: str, view: Any):
+        """ROCm/GPU back-projection, 3x3 edge-veil suppression, normals, grazing weights & bounds crop."""
+        if isinstance(view, Mapping):
+            depth_raw, rgb_img, rays_f32 = view['depth_raw'], view['rgb_img'], view['rays_f32']
+            scale = float(view.get('depth_scale_m', 0.001))
+            T_tc = view.get('T_table_cam')
+        else:
+            depth_raw, rgb_img, rays_f32 = view.depth_raw, view.rgb_img, view.cam.rays_f32
+            scale = float(view.cam.depth_scale_m)
+            T_tc = view.T_table_cam
+        if T_tc is None or depth_raw is None or rgb_img is None:
+            return None
+
+        torch = self._torch
+        dev = self._device
+        s = self.stride
+        d_sub = np.ascontiguousarray(np.asarray(depth_raw)[::s, ::s])
+        c_sub = np.ascontiguousarray(np.asarray(rgb_img)[::s, ::s])
+        r_t = self._get_rays_torch(rays_f32, role)
+
+        d_raw_t = torch.as_tensor(d_sub, device=dev)
+        if d_raw_t.is_floating_point():
+            d_m = d_raw_t.to(torch.float32)
+        else:
+            d_m = d_raw_t.to(torch.float32) * scale
+
+        h, w = d_m.shape
+        valid = (d_m > 0.14) & (d_m < 1.85) & torch.isfinite(d_m)
+        if h >= 3 and w >= 3:
+            c = d_m[1:-1, 1:-1]
+            j0 = torch.abs(c - d_m[:-2, 1:-1])
+            j1 = torch.abs(c - d_m[2:, 1:-1])
+            j2 = torch.abs(c - d_m[1:-1, :-2])
+            j3 = torch.abs(c - d_m[1:-1, 2:])
+            max_j = torch.maximum(torch.maximum(j0, j1), torch.maximum(j2, j3))
+            mask = torch.zeros_like(valid)
+            mask[1:-1, 1:-1] = valid[1:-1, 1:-1] & (max_j < 0.018)
+        else:
+            mask = valid
+        if not torch.any(mask):
+            return None
+
+        pts_cam = r_t * d_m.unsqueeze(-1)
+        nrm_cam = torch.zeros((h, w, 3), dtype=torch.float32, device=dev)
+        if h >= 3 and w >= 3:
+            dx = pts_cam[1:-1, 2:] - pts_cam[1:-1, :-2]
+            dy = pts_cam[2:, 1:-1] - pts_cam[:-2, 1:-1]
+            cr = torch.linalg.cross(dy, dx, dim=-1)
+            cr = cr / (torch.linalg.norm(cr, dim=-1, keepdim=True) + 1e-6)
+            cr = torch.where(cr[:, :, 2:3] > 0.0, -cr, cr)
+            nrm_cam[1:-1, 1:-1] = cr
+        else:
+            nrm_cam[:, :, 2] = -1.0
+
+        cos_view = torch.clamp(-nrm_cam[:, :, 2], 0.0, 1.0)
+        mask = mask & (cos_view > 0.25)
+        if not torch.any(mask):
+            return None
+
+        c_t = torch.as_tensor(c_sub, dtype=torch.uint8, device=dev)
+        p_c = pts_cam[mask]
+        n_c = nrm_cam[mask]
+        rgb = c_t[mask].to(torch.float32)
+        cv = cos_view[mask]
+        w_conf = cv * torch.sqrt(cv)
+
+        T = torch.as_tensor(np.asarray(T_tc, dtype=np.float32).reshape(4, 4), device=dev)
+        R_T = T[:3, :3].T
+        p_t = p_c @ R_T + T[:3, 3]
+        n_t = n_c @ R_T
+
+        bmin, bmax = self._bounds_min_t, self._bounds_max_t
+        in_b = (
+            (p_t[:, 0] >= bmin[0]) & (p_t[:, 0] <= bmax[0])
+            & (p_t[:, 1] >= bmin[1]) & (p_t[:, 1] <= bmax[1])
+            & (p_t[:, 2] >= bmin[2]) & (p_t[:, 2] <= bmax[2])
+        )
+        if not torch.any(in_b):
+            return None
+        return p_t[in_b], rgb[in_b], n_t[in_b], w_conf[in_b]
 
     def _extract_view(self, view: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
         """Back-project one ViewInput (or dict) into target-frame XYZ, RGB, normals, and grazing weights."""
@@ -299,7 +400,8 @@ class MultiViewEnvironmentStitcher:
         p_c = pts_cam[vv, uu]
         n_c = nrm_cam[vv, uu]
         rgb = c_sub[vv, uu]
-        w_conf = np.power(cos_view[vv, uu], 1.5).astype(np.float32)
+        c_v = cos_view[vv, uu]
+        w_conf = (c_v * np.sqrt(c_v)).astype(np.float32)
 
         T = np.asarray(T_tc, dtype=np.float32).reshape(4, 4)
         R = T[:3, :3]
@@ -401,27 +503,16 @@ class MultiViewEnvironmentStitcher:
         iy = np.clip(np.floor((pts[:, 1] - y0) / grid_step_m).astype(np.int32), 0, ny - 1)
         cell = iy * nx + ix
 
-        # Highest-confidence average in each cell
+        # Vectorized highest-z sample selection per 2.5D XY grid cell
         order = np.argsort(-pts[:, 2])
+        _, first_idx = np.unique(cell[order], return_index=True)
+        sel = order[first_idx]
+        v_pts = np.ascontiguousarray(pts[sel], dtype=np.float32)
+        v_rgb = np.ascontiguousarray(rgb[sel], dtype=np.uint8)
+        v_nrm = np.ascontiguousarray(nrm[sel], dtype=np.float32)
+        v_cnf = np.ascontiguousarray(conf[sel], dtype=np.float32)
         grid_vid = np.full((ny, nx), -1, dtype=np.int32)
-        keep_pts, keep_rgb, keep_nrm, keep_conf = [], [], [], []
-        seen = set()
-        for idx in order:
-            c = int(cell[idx])
-            if c in seen:
-                continue
-            seen.add(c)
-            vid = len(keep_pts)
-            grid_vid[iy[idx], ix[idx]] = vid
-            keep_pts.append(pts[idx])
-            keep_rgb.append(rgb[idx])
-            keep_nrm.append(nrm[idx])
-            keep_conf.append(conf[idx])
-
-        v_pts = np.asarray(keep_pts, dtype=np.float32)
-        v_rgb = np.asarray(keep_rgb, dtype=np.uint8)
-        v_nrm = np.asarray(keep_nrm, dtype=np.float32)
-        v_cnf = np.asarray(keep_conf, dtype=np.float32)
+        grid_vid[iy[sel], ix[sel]] = np.arange(len(sel), dtype=np.int32)
 
         a = grid_vid[:-1, :-1]
         b = grid_vid[:-1, 1:]
@@ -441,6 +532,34 @@ class MultiViewEnvironmentStitcher:
         tri_arr = np.vstack(tris) if tris else np.zeros((0, 3), dtype=np.uint32)
         return v_pts, v_rgb, v_nrm, v_cnf, tri_arr
 
+    def _voxel_fuse_tier_torch(self, pt, rgbt, nrmt, wt, voxel_m: float):
+        torch = self._torch
+        dev = self._device
+        if pt.shape[0] == 0:
+            return pt, rgbt.to(torch.uint8), nrmt, wt
+        q = torch.floor((pt - self._bounds_min_t) / voxel_m).to(torch.int64)
+        keys = (q[:, 0] * 1_048_576) + (q[:, 1] * 1024) + q[:, 2]
+        uniq, inv = torch.unique(keys, return_inverse=True)
+        m = uniq.shape[0]
+        wt_c = wt.clamp_min(0.05)
+        w_sum = torch.zeros(m, dtype=torch.float32, device=dev)
+        w_sum.index_add_(0, inv, wt_c)
+        inv_w = 1.0 / w_sum.clamp_min(1e-6)
+
+        p_out = torch.zeros((m, 3), dtype=torch.float32, device=dev)
+        p_out.index_add_(0, inv, pt * wt_c[:, None])
+        p_out *= inv_w[:, None]
+
+        c_out = torch.zeros((m, 3), dtype=torch.float32, device=dev)
+        c_out.index_add_(0, inv, rgbt * wt_c[:, None])
+        c_out = torch.clamp(c_out * inv_w[:, None], 0.0, 255.0).to(torch.uint8)
+
+        n_out = torch.zeros((m, 3), dtype=torch.float32, device=dev)
+        n_out.index_add_(0, inv, nrmt * wt_c[:, None])
+        n_out = n_out / torch.linalg.norm(n_out, dim=1, keepdim=True).clamp_min(1e-6)
+        cf_out = torch.clamp(w_sum * 0.5, 0.1, 1.0)
+        return p_out, c_out, n_out, cf_out
+
     def stitch(
         self,
         views: Mapping[str, Any],
@@ -454,11 +573,12 @@ class MultiViewEnvironmentStitcher:
         t0 = time.perf_counter()
         all_pts, all_rgb, all_nrm, all_conf = [], [], [], []
         per_view: dict[str, int] = {}
+        on_gpu = self._torch is not None and self._device is not None and self._device.type == 'cuda'
 
         for role, v in views.items():
             if v is None:
                 continue
-            ext = self._extract_view(v)
+            ext = self._extract_view_torch(role, v) if on_gpu else self._extract_view(v)
             if ext is None:
                 per_view[role] = 0
                 continue
@@ -484,47 +604,73 @@ class MultiViewEnvironmentStitcher:
                 masked_robot_points=0,
             )
 
-        pts = np.vstack(all_pts)
-        rgb = np.vstack(all_rgb)
-        nrm = np.vstack(all_nrm)
-        conf = np.concatenate(all_conf)
-
-        # Robot self-masking (removes moving manipulator links & gripper from stitched point cloud)
-        masked_count = 0
         capsules = compute_arm_capsules(q6, T_target_world=T_frame_world, drive_joint=drive_joint)
-        if capsules:
-            if self._torch is not None and self._device is not None and self._device.type == 'cuda':
-                pt_t = self._torch.as_tensor(pts, dtype=self._torch.float32, device=self._device)
-                keep = filter_points_outside_capsules_torch(pt_t, capsules).cpu().numpy()
+        masked_count = 0
+
+        if on_gpu:
+            torch = self._torch
+            pt_t = torch.cat(all_pts, dim=0)
+            rgb_t = torch.cat(all_rgb, dim=0)
+            nrm_t = torch.cat(all_nrm, dim=0)
+            conf_t = torch.cat(all_conf, dim=0)
+            if capsules:
+                keep_t = filter_points_outside_capsules_torch(pt_t, capsules)
+                masked_count = int(pt_t.shape[0] - int(torch.count_nonzero(keep_t).item()))
+                pt_t, rgb_t, nrm_t, conf_t = pt_t[keep_t], rgb_t[keep_t], nrm_t[keep_t], conf_t[keep_t]
+            if pt_t.shape[0] == 0:
+                pts_f = np.zeros((0, 3), dtype=np.float32)
+                rgb_f = np.zeros((0, 3), dtype=np.uint8)
+                nrm_f = np.zeros((0, 3), dtype=np.float32)
+                cnf_f = np.zeros((0,), dtype=np.float32)
             else:
+                rmin, rmax = self._roi_min_t, self._roi_max_t
+                in_roi = (
+                    (pt_t[:, 0] >= rmin[0]) & (pt_t[:, 0] <= rmax[0])
+                    & (pt_t[:, 1] >= rmin[1]) & (pt_t[:, 1] <= rmax[1])
+                    & (pt_t[:, 2] >= rmin[2]) & (pt_t[:, 2] <= rmax[2])
+                )
+                p_r, c_r, n_r, w_r = self._voxel_fuse_tier_torch(pt_t[in_roi], rgb_t[in_roi], nrm_t[in_roi], conf_t[in_roi], self.voxel_roi_m)
+                p_e, c_e, n_e, w_e = self._voxel_fuse_tier_torch(pt_t[~in_roi], rgb_t[~in_roi], nrm_t[~in_roi], conf_t[~in_roi], self.voxel_env_m)
+                pts_f = torch.cat([p_r, p_e], dim=0).cpu().numpy()
+                rgb_f = torch.cat([c_r, c_e], dim=0).cpu().numpy()
+                nrm_f = torch.cat([n_r, n_e], dim=0).cpu().numpy()
+                cnf_f = torch.cat([w_r, w_e], dim=0).cpu().numpy()
+        else:
+            pts = np.vstack(all_pts)
+            rgb = np.vstack(all_rgb)
+            nrm = np.vstack(all_nrm)
+            conf = np.concatenate(all_conf)
+
+            # Robot self-masking (removes moving manipulator links & gripper from stitched point cloud)
+            if capsules:
                 keep = filter_points_outside_capsules_np(pts, capsules)
-            masked_count = int(len(pts) - np.count_nonzero(keep))
-            pts, rgb, nrm, conf = pts[keep], rgb[keep], nrm[keep], conf[keep]
+                masked_count = int(len(pts) - np.count_nonzero(keep))
+                pts, rgb, nrm, conf = pts[keep], rgb[keep], nrm[keep], conf[keep]
 
-        if len(pts) == 0:
-            return StitchedEnvironment(
-                pts_xyz=pts, rgb_u8=rgb, normals=nrm, conf_f32=conf,
-                triangles_u32=np.zeros((0, 3), dtype=np.uint32),
-                frame_id=frame_id, mode=mode, backend=self.backend,
-                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                per_view_counts=per_view, masked_robot_points=masked_count,
+            if len(pts) == 0:
+                return StitchedEnvironment(
+                    pts_xyz=pts, rgb_u8=rgb, normals=nrm, conf_f32=conf,
+                    triangles_u32=np.zeros((0, 3), dtype=np.uint32),
+                    frame_id=frame_id, mode=mode, backend=self.backend,
+                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    per_view_counts=per_view, masked_robot_points=masked_count,
+                )
+
+            in_roi = (
+                (pts[:, 0] >= self.roi_min[0]) & (pts[:, 0] <= self.roi_max[0])
+                & (pts[:, 1] >= self.roi_min[1]) & (pts[:, 1] <= self.roi_max[1])
+                & (pts[:, 2] >= self.roi_min[2]) & (pts[:, 2] <= self.roi_max[2])
             )
-
-        in_roi = (
-            (pts[:, 0] >= self.roi_min[0]) & (pts[:, 0] <= self.roi_max[0])
-            & (pts[:, 1] >= self.roi_min[1]) & (pts[:, 1] <= self.roi_max[1])
-            & (pts[:, 2] >= self.roi_min[2]) & (pts[:, 2] <= self.roi_max[2])
-        )
-        p_roi, c_roi, n_roi, w_roi = self._voxel_fuse_tier(
-            pts[in_roi], rgb[in_roi], nrm[in_roi], conf[in_roi], self.voxel_roi_m
-        )
-        p_env, c_env, n_env, w_env = self._voxel_fuse_tier(
-            pts[~in_roi], rgb[~in_roi], nrm[~in_roi], conf[~in_roi], self.voxel_env_m
-        )
-        pts_f = np.vstack([p_roi, p_env])
-        rgb_f = np.vstack([c_roi, c_env])
-        nrm_f = np.vstack([n_roi, n_env])
-        cnf_f = np.concatenate([w_roi, w_env])
+            p_roi, c_roi, n_roi, w_roi = self._voxel_fuse_tier(
+                pts[in_roi], rgb[in_roi], nrm[in_roi], conf[in_roi], self.voxel_roi_m
+            )
+            p_env, c_env, n_env, w_env = self._voxel_fuse_tier(
+                pts[~in_roi], rgb[~in_roi], nrm[~in_roi], conf[~in_roi], self.voxel_env_m
+            )
+            pts_f = np.vstack([p_roi, p_env])
+            rgb_f = np.vstack([c_roi, c_env])
+            nrm_f = np.vstack([n_roi, n_env])
+            cnf_f = np.concatenate([w_roi, w_env])
 
         if len(pts_f) > self.max_points:
             step = max(1, len(pts_f) // self.max_points)
