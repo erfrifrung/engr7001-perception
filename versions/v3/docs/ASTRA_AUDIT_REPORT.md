@@ -24,7 +24,7 @@ can be tested are pinned by strict `xfail` tests.
 
 ```bash
 # twin (ROS imports are stubbed by ros/redteam/ros_stubs.py; real ROS 2 is used when installed)
-cd ros && python3 -m pytest -q redteam/                        # 18 passed, 1 xfailed (~6 s)
+cd ros && python3 -m pytest -q redteam/                        # 18 passed, 1 xfailed (19 passed once twin PR #1 is in)
 cd ros && python3 redteam/astra_monte_carlo.py [--quick] [--json out.json]   # E1..E11
 
 # perception
@@ -40,7 +40,7 @@ cd versions/v3 && python3 scripts/verify_zero_moveit.py                 # still 
 | F1 | A touch-off with the corner labels reversed (0↔47, 7↔40) fits **exactly as well** as the right one and turns `jenga_table` 180° (E1). | High | **Fixed, partly**: `fit_table_tf.py` refuses a fit more than 90° from the active epoch. A first touch-off has nothing to compare with. |
 | F2 | `calib_store.validate` **accepts NaN** residuals, crashes on `None`, and accepts a **2-point** touch-off (E11). | High | **Fixed** |
 | F3 | The envelope drops WP3 block **yaw**: `etee_hold._refresh_box_cache` discards the quaternion, so a block at 90° is checked lying along x (E4). | Medium | **Fixed** (world AABB of the turned box) |
-| F4 | Inside an obstacle, the envelope never stops, and **past the shallowest side it gives full speed** (E5). | Medium | Open (`envelope_protection.py`), strict xfail |
+| F4 | Inside an obstacle, the envelope never stops, and **past the shallowest side it gives full speed** (E5). | Medium | **Fixed in twin PR #1** (`envelope_protection.py`); the test here xfails until #1 merges, then passes |
 | F5 | `fit_cuboid_top` **snaps yaw to the row axis** for blocks up to ~8° off-row, and its dims read ~69×23 mm for a 75×25 block on ideal clouds (P2). | Medium | Open (core fitter; needs printed-block ground truth), strict xfail |
 | F6 | `register_board` picks the corner order from its seed. A camera that turned more than 90° about the board normal since the reference was saved gets a 180°-flipped frame **silently** (P5). | Medium | **Fixed**: `seed_rotation_deg` is reported, and the smoke gate fails above 45° |
 | F7 | `wrist_mount_tf.py` assumes Stage A ran at exactly `HOME_Q`. The board JSON does not record the joints. 0.5° of joint error gives ~6 mm (p95 ~13 mm) at a point 0.35 m in front of the wrist camera (E9). | Medium | Open (record `q` in `register_board`) |
@@ -261,7 +261,7 @@ smaller. `_refresh_box_cache` uses it, and the misses drop to 0. `find_graspable
 correctly. MoveIt's own collision checking always had the right orientation, so this only affected the advisory
 slow-down.
 
-### F4. Inside an obstacle the envelope slows, and sometimes not at all (E5, open)
+### F4. Inside an obstacle the envelope slows, and sometimes not at all (E5, fixed in twin PR #1)
 
 `evaluate_envelope` scales speed down to `min_scale = 0.15` and **never to 0**, even with negative clearance. That is
 by design ("before hard stop"), but the hard stop exists only for the floor (`max_length()` in `etee_hold`) and
@@ -275,9 +275,9 @@ obstacle**:
 | clearance | 0 to −22 mm | −22 to −9 mm | −10 to −12 mm |
 | speed scale | 0.15 | **1.0** | 0.15 |
 
-Pinned by the strict xfail `test_envelope_never_full_speed_inside_an_obstacle`. Suggested fix, for the owner of
-`envelope_protection.py`: when `d_min < 0`, clamp to `min_scale` whatever the direction. Better, return
-`speed_scale = 0` for any move that does not reduce penetration.
+The numbers above were measured on `main` at `2e774b4`. **Fixed in twin PR #1** (commit `ae9121b`, the envelope
+thread). `test_envelope_never_full_speed_inside_an_obstacle` passes against it. Here it xfails only while the old
+behaviour is present, so PR #1 and this PR can merge in either order.
 
 ### F11. `lowest_tool_z` is a point model (E6, open)
 
