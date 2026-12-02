@@ -31,6 +31,9 @@ Options:
                                auto = GPU if a timed device test passes else CPU (reported), off = CPU.
                                --gpu on|auto also turns --v4 on. (default: auto)
   --stitch-mode splats|mesh    Stitched environment representation (default: splats)
+  --semantic-weights PATH|auto Optional YOLOE-26s-seg weights (auto -> ~/wp3_models/yoloe-26s-seg.pt if manifest exists)
+  --visual-prompts PATH        Optional JSON spec of 1-2 reference crops/bboxes for YOLOE visual prompting
+  --semantic-prompts CSV       Optional comma-separated text prompts (default: 7 tabletop/hand prompts)
 Stop with Ctrl+C (SIGINT); Wait 1 s for JSONL flush.
 HELP
     exit 0
@@ -65,6 +68,9 @@ EVENT_WAKEUP="true"
 GPU_PIPELINE="false"
 GPU_MODE="auto"
 STITCH_MODE="splats"
+SEMANTIC_WEIGHTS="${WP3_SEMANTIC_WEIGHTS:-}"
+VISUAL_PROMPTS="${WP3_VISUAL_PROMPTS:-}"
+SEMANTIC_PROMPTS="${WP3_SEMANTIC_PROMPTS:-}"
 
 onoff() { case "$1" in on|true|1) echo true ;; off|false|0) echo false ;; *) echo "expected on|off, got $1" >&2; exit 2 ;; esac; }
 
@@ -95,9 +101,22 @@ while [[ $# -gt 0 ]]; do
                    *) echo "--gpu expects auto|on|off, got $2" >&2; exit 2 ;;
                esac; shift 2 ;;
         --stitch-mode) case "$2" in splats|mesh) STITCH_MODE="$2" ;; *) echo "--stitch-mode splats|mesh" >&2; exit 2 ;; esac; shift 2 ;;
+        --semantic-weights) SEMANTIC_WEIGHTS="$2"; GPU_PIPELINE=true; shift 2 ;;
+        --visual-prompts) VISUAL_PROMPTS="$2"; GPU_PIPELINE=true; shift 2 ;;
+        --semantic-prompts) SEMANTIC_PROMPTS="$2"; shift 2 ;;
         *) echo "Unknown arg: $1" >&2; exit 2 ;;
     esac
 done
+
+if [[ "$SEMANTIC_WEIGHTS" == "auto" ]]; then
+    CAND_W="$HOME/wp3_models/yoloe-26s-seg.pt"
+    if [[ -f "$CAND_W" && -f "${CAND_W}.manifest.json" ]]; then
+        SEMANTIC_WEIGHTS="$CAND_W"
+    else
+        echo "[launch_live] note: --semantic-weights auto found no verified $CAND_W; running geometry-only" >&2
+        SEMANTIC_WEIGHTS=""
+    fi
+fi
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-67}"
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
@@ -112,29 +131,34 @@ set -u
 export PYTHONPATH="$IMPL_ROOT:${PYTHONPATH:-}"
 mkdir -p "$SAVE_DIR"
 
-echo "Launching wp3_live_node (policy=$POLICY, config=$CONFIG, v3=$V3, v4=$GPU_PIPELINE gpu=$GPU_MODE, temporal_skip=$TSKIP, cal_check=$CAL_CHECK, wakeup=$EVENT_WAKEUP, save_dir=$SAVE_DIR)"
+echo "Launching wp3_live_node (policy=$POLICY, config=$CONFIG, v3=$V3, v4=$GPU_PIPELINE gpu=$GPU_MODE, semantic=${SEMANTIC_WEIGHTS:-off}, temporal_skip=$TSKIP, cal_check=$CAL_CHECK, wakeup=$EVENT_WAKEUP, save_dir=$SAVE_DIR)"
 echo "Stop cleanly with Ctrl+C."
-ros2 launch wp3_live_perception wp3_live.launch.py \
-    policy:="$POLICY" \
-    config:="$CONFIG" \
-    save_dir:="$SAVE_DIR" \
-    wrist_ns:="$WRIST_NS" \
-    side_ns:="$SIDE_NS" \
-    third_ns:="$THIRD_NS" \
-    rate_hz:="$RATE_HZ" \
-    enable_v3_regions:="$V3" \
-    v3_solver:="$V3_SOLVER" \
-    v3_frame_budget_ms:="$V3_BUDGET" \
-    enable_temporal_skip:="$TSKIP" \
-    publish_overlay:="$PUB_OVERLAY" \
-    calibration_check:="$CAL_CHECK" \
-    static_tf_refresh_s:="$TF_REFRESH_S" \
-    tracker_merge_overlapping:="$MERGE_OVLP" \
-    retire_on_observed_free:="$RETIRE_FREE" \
-    event_driven_wakeup:="$EVENT_WAKEUP" \
-    enable_gpu_stitcher:="$GPU_PIPELINE" \
-    stitcher_mode:="$STITCH_MODE" \
-    enable_gpu_detector:="$GPU_PIPELINE" \
-    enable_gpu_boundaries:="$GPU_PIPELINE" \
-    gpu_mode:="$GPU_MODE" \
-    2>&1 | tee "$SAVE_DIR/live_node.log"
+LAUNCH_ARGS=(
+    policy:="$POLICY"
+    config:="$CONFIG"
+    save_dir:="$SAVE_DIR"
+    wrist_ns:="$WRIST_NS"
+    side_ns:="$SIDE_NS"
+    rate_hz:="$RATE_HZ"
+    enable_v3_regions:="$V3"
+    v3_solver:="$V3_SOLVER"
+    v3_frame_budget_ms:="$V3_BUDGET"
+    enable_temporal_skip:="$TSKIP"
+    publish_overlay:="$PUB_OVERLAY"
+    calibration_check:="$CAL_CHECK"
+    static_tf_refresh_s:="$TF_REFRESH_S"
+    tracker_merge_overlapping:="$MERGE_OVLP"
+    retire_on_observed_free:="$RETIRE_FREE"
+    event_driven_wakeup:="$EVENT_WAKEUP"
+    enable_gpu_stitcher:="$GPU_PIPELINE"
+    stitcher_mode:="$STITCH_MODE"
+    enable_gpu_detector:="$GPU_PIPELINE"
+    enable_gpu_boundaries:="$GPU_PIPELINE"
+    gpu_mode:="$GPU_MODE"
+)
+[[ -n "$THIRD_NS" ]] && LAUNCH_ARGS+=(third_ns:="$THIRD_NS")
+[[ -n "$SEMANTIC_WEIGHTS" ]] && LAUNCH_ARGS+=(detector_weights_path:="$SEMANTIC_WEIGHTS")
+[[ -n "$VISUAL_PROMPTS" ]] && LAUNCH_ARGS+=(visual_prompts_path:="$VISUAL_PROMPTS")
+[[ -n "$SEMANTIC_PROMPTS" ]] && LAUNCH_ARGS+=(semantic_prompts:="$SEMANTIC_PROMPTS")
+
+ros2 launch wp3_live_perception wp3_live.launch.py "${LAUNCH_ARGS[@]}" 2>&1 | tee "$SAVE_DIR/live_node.log"

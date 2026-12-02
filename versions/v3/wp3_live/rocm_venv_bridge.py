@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-DEFAULT_ROCM_VENV = '/home/engr7001/wp3-lab-staging/gpu-check/.venv'
+DEFAULT_ROCM_VENV = os.environ.get('WP3_ROCM_VENV', '/home/engr7001/wp3-lab-staging/gpu-check/.venv')
 
 
 def probe_gpu_environment(venv_dir: str = DEFAULT_ROCM_VENV) -> dict[str, Any]:
