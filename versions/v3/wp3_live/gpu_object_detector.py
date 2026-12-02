@@ -181,6 +181,7 @@ class YOLOESemanticEngine:
         min_conf: float = 0.35,
         min_period_s: float = 0.15,
         imgsz: int = 640,
+        batch_views: bool = True,
         predictor_fn: Callable[[str, np.ndarray, list[str]], Sequence[Mapping[str, Any]]] | None = None,
     ) -> None:
         self.weights_path = weights_path or ''
@@ -190,6 +191,8 @@ class YOLOESemanticEngine:
         self.min_conf = float(min_conf)
         self.min_period_s = max(0.0, float(min_period_s))
         self.imgsz = int(imgsz)
+        self.batch_views = bool(batch_views)
+        self.last_batch_size = 0
         self._predictor_fn = predictor_fn
         self._model = None
         self._device_str = 'cpu'
@@ -325,7 +328,75 @@ class YOLOESemanticEngine:
             'prompt_mode': self.prompt_mode if self.available else None,
             'prompts': list(self.prompts) if self.available else [],
             'last_infer_ms': round(self.last_infer_ms, 2),
+            'last_batch_size': int(self.last_batch_size),
         }
+
+    def _parse_mock_preds(self, role: str, rgb: np.ndarray, raw_preds: Sequence[Mapping[str, Any]] | None) -> list[SemanticMaskObs]:
+        h, w = rgb.shape[:2]
+        obs_list: list[SemanticMaskObs] = []
+        for item in raw_preds or ():
+            conf = float(item.get('confidence', 0.0))
+            if conf < self.min_conf:
+                continue
+            raw_lbl = str(item.get('prompt') or item.get('class_name') or 'unknown_obstacle')
+            mask = np.asarray(item['mask'], dtype=bool)
+            if mask.shape != (h, w):
+                mask = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+            ys, xs = np.where(mask)
+            bbox = list(item.get('bbox_xyxy') or ([int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else [0, 0, 0, 0]))
+            obs_list.append(SemanticMaskObs(
+                canonical_class=canonicalize_prompt_label(raw_lbl),
+                raw_prompt=raw_lbl,
+                confidence=conf,
+                mask_hw=mask,
+                bbox_xyxy=[int(v) for v in bbox],
+                camera_role=role,
+            ))
+        return obs_list
+
+    def _parse_ultralytics_result(self, role: str, r0: Any, h: int, w: int) -> list[SemanticMaskObs]:
+        obs_list: list[SemanticMaskObs] = []
+        boxes = getattr(r0, 'boxes', None)
+        masks = getattr(r0, 'masks', None)
+        names_map = getattr(r0, 'names', {}) or {}
+        if boxes is None or len(boxes) == 0:
+            return obs_list
+        cls_arr = boxes.cls.detach().cpu().numpy().astype(int)
+        conf_arr = boxes.conf.detach().cpu().numpy().astype(float)
+        xyxy_arr = boxes.xyxy.detach().cpu().numpy().astype(int)
+        mask_arr = masks.data.detach().cpu().numpy() if (masks is not None and getattr(masks, 'data', None) is not None) else None
+        for idx in range(len(cls_arr)):
+            conf = float(conf_arr[idx])
+            if conf < self.min_conf:
+                continue
+            c_idx = int(cls_arr[idx])
+            if isinstance(names_map, Mapping):
+                raw_lbl = str(names_map.get(c_idx, self.prompts[c_idx] if c_idx < len(self.prompts) else c_idx))
+            elif c_idx < len(names_map):
+                raw_lbl = str(names_map[c_idx])
+            else:
+                raw_lbl = str(c_idx)
+            x0, y0, x1, y1 = [int(v) for v in xyxy_arr[idx]]
+            x0, y0 = max(0, x0), max(0, y0)
+            x1, y1 = min(w, x1), min(h, y1)
+            if mask_arr is not None and idx < len(mask_arr):
+                m_raw = mask_arr[idx]
+                if m_raw.shape != (h, w):
+                    m_bool = cv2.resize((m_raw > 0.5).astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+                else:
+                    m_bool = m_raw > 0.5
+            else:
+                m_bool = np.zeros((h, w), dtype=bool)
+                m_bool[y0:y1, x0:x1] = True
+            obs_list.append(SemanticMaskObs(
+                canonical_class=canonicalize_prompt_label(raw_lbl),
+                raw_prompt=raw_lbl,
+                confidence=conf,
+                mask_hw=m_bool,
+                bbox_xyxy=[x0, y0, x1, y1],
+                camera_role=role,
+            ))
+        return obs_list
 
     def infer_views(self, views: Mapping[str, Any] | None, *, now_mono: float | None = None) -> dict[str, list[SemanticMaskObs]]:
         """Run YOLOE segmentation on fixed views (throttled by min_period_s) and return per-view masks."""
@@ -345,86 +416,51 @@ class YOLOESemanticEngine:
 
         t0 = time.perf_counter()
         out: dict[str, list[SemanticMaskObs]] = {}
+        rgb_by_role: dict[str, np.ndarray] = {}
         for role in roles:
             vi = views[role]
             rgb = vi['rgb_img'] if isinstance(vi, Mapping) else getattr(vi, 'rgb_img', None)
             if rgb is None or rgb.ndim != 3:
                 continue
-            h, w = rgb.shape[:2]
-            obs_list: list[SemanticMaskObs] = []
-            if self._predictor_fn is not None:
-                raw_preds = self._predictor_fn(role, rgb, list(self.prompts))
-                for item in raw_preds or ():
-                    conf = float(item.get('confidence', 0.0))
-                    if conf < self.min_conf:
-                        continue
-                    raw_lbl = str(item.get('prompt') or item.get('class_name') or 'unknown_obstacle')
-                    mask = np.asarray(item['mask'], dtype=bool)
-                    if mask.shape != (h, w):
-                        mask = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
-                    ys, xs = np.where(mask)
-                    bbox = list(item.get('bbox_xyxy') or ([int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else [0, 0, 0, 0]))
-                    obs_list.append(SemanticMaskObs(
-                        canonical_class=canonicalize_prompt_label(raw_lbl),
-                        raw_prompt=raw_lbl,
-                        confidence=conf,
-                        mask_hw=mask,
-                        bbox_xyxy=[int(v) for v in bbox],
-                        camera_role=role,
-                    ))
-            elif self._model is not None:
-                # WP3 ViewInput stores RGB; Ultralytics numpy array path expects BGR
-                bgr = np.ascontiguousarray(rgb[:, :, ::-1])
-                results = self._model.predict(
-                    bgr,
-                    conf=self.min_conf,
-                    imgsz=self.imgsz,
-                    device=self._device_str,
-                    verbose=False,
-                )
-                if results:
-                    r0 = results[0]
-                    boxes = getattr(r0, 'boxes', None)
-                    masks = getattr(r0, 'masks', None)
-                    names_map = getattr(r0, 'names', {}) or {}
-                    if boxes is not None and len(boxes) > 0:
-                        cls_arr = boxes.cls.detach().cpu().numpy().astype(int)
-                        conf_arr = boxes.conf.detach().cpu().numpy().astype(float)
-                        xyxy_arr = boxes.xyxy.detach().cpu().numpy().astype(int)
-                        mask_arr = masks.data.detach().cpu().numpy() if (masks is not None and getattr(masks, 'data', None) is not None) else None
-                        for idx in range(len(cls_arr)):
-                            conf = float(conf_arr[idx])
-                            if conf < self.min_conf:
-                                continue
-                            c_idx = int(cls_arr[idx])
-                            if isinstance(names_map, Mapping):
-                                raw_lbl = str(names_map.get(c_idx, self.prompts[c_idx] if c_idx < len(self.prompts) else c_idx))
-                            elif c_idx < len(names_map):
-                                raw_lbl = str(names_map[c_idx])
-                            else:
-                                raw_lbl = str(c_idx)
-                            x0, y0, x1, y1 = [int(v) for v in xyxy_arr[idx]]
-                            x0, y0 = max(0, x0), max(0, y0)
-                            x1, y1 = min(w, x1), min(h, y1)
-                            if mask_arr is not None and idx < len(mask_arr):
-                                m_raw = mask_arr[idx]
-                                if m_raw.shape != (h, w):
-                                    m_bool = cv2.resize((m_raw > 0.5).astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
-                                else:
-                                    m_bool = m_raw > 0.5
-                            else:
-                                m_bool = np.zeros((h, w), dtype=bool)
-                                m_bool[y0:y1, x0:x1] = True
-                            obs_list.append(SemanticMaskObs(
-                                canonical_class=canonicalize_prompt_label(raw_lbl),
-                                raw_prompt=raw_lbl,
-                                confidence=conf,
-                                mask_hw=m_bool,
-                                bbox_xyxy=[x0, y0, x1, y1],
-                                camera_role=role,
-                            ))
-            if obs_list:
-                out[role] = obs_list
+            rgb_by_role[role] = rgb
+
+        if self._predictor_fn is not None:
+            for role, rgb in rgb_by_role.items():
+                obs_list = self._parse_mock_preds(role, rgb, self._predictor_fn(role, rgb, list(self.prompts)))
+                if obs_list:
+                    out[role] = obs_list
+        elif self._model is not None and rgb_by_role:
+            batch_roles = list(rgb_by_role)
+            # WP3 ViewInput stores RGB; Ultralytics numpy array path expects BGR
+            bgr_list = [np.ascontiguousarray(rgb_by_role[r][:, :, ::-1]) for r in batch_roles]
+            results_by_role: dict[str, Any] = {}
+            if self.batch_views and len(bgr_list) > 1:
+                # One batched forward pass for [tripod, third] instead of two sequential HIP launches.
+                try:
+                    results = self._model.predict(
+                        bgr_list, conf=self.min_conf, imgsz=self.imgsz, device=self._device_str, verbose=False,
+                    )
+                    if results is not None and len(results) == len(batch_roles):
+                        results_by_role = dict(zip(batch_roles, results))
+                        self.last_batch_size = len(batch_roles)
+                except Exception:
+                    results_by_role = {}
+            if not results_by_role:
+                self.last_batch_size = 1
+                for role, bgr in zip(batch_roles, bgr_list):
+                    results = self._model.predict(
+                        bgr, conf=self.min_conf, imgsz=self.imgsz, device=self._device_str, verbose=False,
+                    )
+                    if results:
+                        results_by_role[role] = results[0]
+            for role in batch_roles:
+                r0 = results_by_role.get(role)
+                if r0 is None:
+                    continue
+                h, w = rgb_by_role[role].shape[:2]
+                obs_list = self._parse_ultralytics_result(role, r0, h, w)
+                if obs_list:
+                    out[role] = obs_list
 
         self.last_infer_ms = (time.perf_counter() - t0) * 1000.0
         self._last_infer_mono = now
@@ -452,8 +488,12 @@ class GPUObjectDetector:
         visual_prompts_path: str | None = None,
         semantic_min_period_s: float = 0.15,
         semantic_engine: YOLOESemanticEngine | None = None,
+        zbuffer_tol_m: float | None = 0.012,
     ) -> None:
         self.weights_path = weights_path or ''
+        # Z-buffered mask fusion: a projected cluster point only counts toward a 2D mask hit when
+        # z_point <= z_depth_pixel + zbuffer_tol_m in that view. None disables the test.
+        self.zbuffer_tol_m = None if zbuffer_tol_m is None else float(zbuffer_tol_m)
         self.min_conf = float(min_conf)
         self._torch = None
         self._device = None
@@ -515,7 +555,10 @@ class GPUObjectDetector:
         return 'unknown_obstacle', mat, 0.50
 
     @staticmethod
-    def _project_points_to_view(pts_tbl: np.ndarray, view: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    def _project_points_to_view(
+        pts_tbl: np.ndarray, view: Any, *, return_z: bool = False,
+    ) -> tuple[np.ndarray, ...] | None:
+        """Project table-frame points into a view. Returns (u, v, inside) or, with `return_z`, (u, v, inside, z_cam_m)."""
         T_tc = view.get('T_table_cam') if isinstance(view, Mapping) else getattr(view, 'T_table_cam', None)
         cam = view.get('cam') if isinstance(view, Mapping) else getattr(view, 'cam', None)
         if T_tc is None or cam is None or len(pts_tbl) == 0:
@@ -529,7 +572,34 @@ class GPUObjectDetector:
         u = np.rint(K[0, 0] * (p_cam[:, 0] / np.maximum(p_cam[:, 2], 1e-6)) + K[0, 2]).astype(np.int32)
         v = np.rint(K[1, 1] * (p_cam[:, 1] / np.maximum(p_cam[:, 2], 1e-6)) + K[1, 2]).astype(np.int32)
         inside = valid & (u >= 0) & (u < int(cam.width)) & (v >= 0) & (v < int(cam.height))
+        if return_z:
+            return u, v, inside, p_cam[:, 2]
         return u, v, inside
+
+    @staticmethod
+    def zbuffer_visible(
+        z_pts_m: np.ndarray, uu: np.ndarray, vv: np.ndarray, view: Any, *, tol_m: float = 0.012,
+    ) -> np.ndarray:
+        """Z-buffer test: True where a projected point is not hidden behind something nearer in the depth image.
+
+        A point is visible when `z_point <= z_depth_pixel + tol_m`. Pixels with no valid depth (0 / NaN) give
+        no occlusion evidence, so their points stay visible (same behaviour as before the z-test).
+        """
+        depth_raw = view.get('depth_raw') if isinstance(view, Mapping) else getattr(view, 'depth_raw', None)
+        cam = view.get('cam') if isinstance(view, Mapping) else getattr(view, 'cam', None)
+        vis = np.ones(len(uu), dtype=bool)
+        if depth_raw is None or cam is None or len(uu) == 0:
+            return vis
+        d = np.asarray(depth_raw)
+        if d.ndim != 2:
+            return vis
+        if np.issubdtype(d.dtype, np.floating):
+            z_px = d[vv, uu].astype(np.float64)        # 32FC1 depth already in metres
+        else:
+            z_px = d[vv, uu].astype(np.float64) * float(getattr(cam, 'depth_scale_m', 0.001))
+        has_depth = np.isfinite(z_px) & (z_px > 0.0)
+        vis[has_depth] = np.asarray(z_pts_m, dtype=np.float64)[has_depth] <= z_px[has_depth] + float(tol_m)
+        return vis
 
     def _fuse_cluster_semantics(
         self,
@@ -553,14 +623,21 @@ class GPUObjectDetector:
                 vi = views.get(role)
                 if vi is None or not obs_list:
                     continue
-                proj = self._project_points_to_view(pts_sub, vi)
+                proj = self._project_points_to_view(pts_sub, vi, return_z=True)
                 if proj is None:
                     continue
-                u, v, inside = proj
-                n_in = int(np.count_nonzero(inside))
+                u, v, inside, z_cam = proj
+                if int(np.count_nonzero(inside)) < 4:
+                    continue
+                uu, vv, zz = u[inside], v[inside], z_cam[inside]
+                # Z-buffer: drop cluster points hidden behind a nearer surface (e.g. a hand or tool in front of
+                # a background block) so the occluder's 2D mask cannot bleed its label onto this cluster.
+                if self.zbuffer_tol_m is not None:
+                    vis = self.zbuffer_visible(zz, uu, vv, vi, tol_m=self.zbuffer_tol_m)
+                    uu, vv = uu[vis], vv[vis]
+                n_in = int(len(uu))
                 if n_in < 4:
                     continue
-                uu, vv = u[inside], v[inside]
                 for obs in obs_list:
                     overlap = float(np.count_nonzero(obs.mask_hw[vv, uu])) / float(n_in)
                     if overlap >= 0.25:
