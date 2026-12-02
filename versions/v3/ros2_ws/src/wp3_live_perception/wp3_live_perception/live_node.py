@@ -112,6 +112,9 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("stitcher_stride", 2)
         self.declare_parameter("enable_gpu_detector", False)
         self.declare_parameter("detector_weights_path", "")
+        self.declare_parameter("visual_prompts_path", "")
+        self.declare_parameter("semantic_prompts", "")
+        self.declare_parameter("semantic_min_period_s", 0.15)
         self.declare_parameter("enable_gpu_boundaries", False)
         self.declare_parameter("gpu_mode", "auto")   # auto | on (GPU required, else startup failure) | off
         # V3.1: frame skipping re-publishes cached geometry, so it is opt-in.
@@ -218,9 +221,22 @@ class WP3LivePerceptionNode(Node):
             ))
         if bool(self.get_parameter("enable_gpu_detector").value):
             det_w = str(self.get_parameter("detector_weights_path").value) or None
-            self._detector_worker = AsyncDetectorWorker(
-                GPUObjectDetector(weights_path=det_w, use_gpu=use_gpu_flag)
+            vp_path = str(self.get_parameter("visual_prompts_path").value) or None
+            sem_prompts = str(self.get_parameter("semantic_prompts").value) or None
+            sem_period = float(self.get_parameter("semantic_min_period_s").value)
+            det_obj = GPUObjectDetector(
+                weights_path=det_w,
+                use_gpu=use_gpu_flag,
+                prompts=sem_prompts,
+                visual_prompts_path=vp_path,
+                semantic_min_period_s=sem_period,
             )
+            self.get_logger().info(
+                f"V4 semantic layer: available={det_obj.learned.get('available')} "
+                f"model={det_obj.learned.get('model_id')} mode={det_obj.learned.get('prompt_mode')} "
+                f"reason={det_obj.learned.get('reason') or 'ok'}"
+            )
+            self._detector_worker = AsyncDetectorWorker(det_obj)
         if bool(self.get_parameter("enable_gpu_boundaries").value):
             self._boundary_worker = AsyncBoundaryWorker(
                 GPUBoundaryGenerator(use_gpu=use_gpu_flag)
@@ -696,6 +712,8 @@ class WP3LivePerceptionNode(Node):
                 if det_res is not None:
                     self._last_gpu_telemetry["detector_ms"] = det_res.get("latency_ms", 0.0)
                     self._last_gpu_telemetry["detector_backend"] = det_res.get("backend", "none")
+                    self._last_gpu_telemetry["semantic"] = det_res.get("learned", {})
+                    self._last_gpu_telemetry["workspace_intrusion"] = det_res.get("workspace_intrusion", {"human_hand": False})
                     self.pub_gpu_dets.publish(String(data=json.dumps(det_res)))
                     gdets = det_res.get("detections", [])
                 else:

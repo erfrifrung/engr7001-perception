@@ -21,7 +21,15 @@ from wp3_live.gpu_env_stitcher import (
     decode_wp3c_binary,
     encode_wp3c_binary,
 )
-from wp3_live.gpu_object_detector import GEOMETRY_CLASSES, GPUObjectDetector, load_model_manifest
+from wp3_live.gpu_object_detector import (
+    DEFAULT_SEMANTIC_PROMPTS,
+    GEOMETRY_CLASSES,
+    GPUObjectDetector,
+    SEMANTIC_CLASSES,
+    YOLOESemanticEngine,
+    canonicalize_prompt_label,
+    load_model_manifest,
+)
 from wp3_live.rocm_venv_bridge import maybe_attach_rocm_site_packages, probe_gpu_environment
 
 HOME_Q = [-0.0086, -0.9809, -0.9284, 0.0141, 1.9111, -0.0140]
@@ -272,3 +280,108 @@ def test_register_board_thickness_offset():
     T_tc_shift = np.array(res_shift[1], dtype=np.float64)
     # Shifting table frame down along board Z by 6 mm shifts camera Z coordinate in table frame up by +6 mm
     assert abs((T_tc_shift[2, 3] - T_tc_keep[2, 3]) - 0.006) < 0.0005
+
+
+def test_yoloe_semantic_fusion_and_hand_intrusion_backproj(tmp_path):
+    # 1. Manifest verification & tamper check
+    w_file = tmp_path / 'yoloe-26s-seg.pt'
+    w_file.write_bytes(b'FAKE_WEIGHTS_FOR_HASH_TEST')
+    import hashlib, json
+    digest = hashlib.sha256(w_file.read_bytes()).hexdigest()
+    m_file = tmp_path / 'yoloe-26s-seg.pt.manifest.json'
+    m_file.write_text(json.dumps({
+        'model_id': 'yoloe-26s-seg',
+        'sha256': digest,
+        'licence': 'AGPL-3.0',
+        'classes': {str(i): p for i, p in enumerate(DEFAULT_SEMANTIC_PROMPTS)},
+    }), encoding='utf-8')
+    man, why = load_model_manifest(str(w_file))
+    assert man is not None and why == ''
+    w_file.write_bytes(b'TAMPERED')
+    man_bad, why_bad = load_model_manifest(str(w_file))
+    assert man_bad is None and why_bad == 'weights_hash_mismatch'
+
+    # 2. Prompt canonicalization
+    assert canonicalize_prompt_label('human hand') == 'human_hand'
+    assert canonicalize_prompt_label('calibration checkerboard') == 'checkerboard'
+    assert canonicalize_prompt_label('wooden block') == 'wooden_cube'
+
+    # 3. Multi-view mask fusion + direct hand intrusion back-projection
+    # Build two calibrated views looking at the table:
+    # - A Jenga block at (0.0, 0.0) (75x25x15 mm) -> geometry_footprint_v1 classifies as jenga_block
+    # - An irregular tool prop at (-0.10, 0.08) (135x30x25 mm) -> geometry_footprint_v1 classifies as unknown_obstacle
+    # - A hovering human hand patch projected in tripod depth at (0.12, -0.08, 0.09 m) outside tabletop clusters
+    v_tripod = _make_synthetic_view('tripod', np.array([0.32, 0.24, 0.38]), np.array([0.0, 0.0, 0.0]))
+    v_third = _make_synthetic_view('third', np.array([0.0, -0.40, 0.36]), np.array([0.0, 0.0, 0.0]))
+
+    # Paint a valid depth patch in tripod corresponding to a hand hovering at (0.12, -0.08, 0.09) in jenga_table
+    T_ct = np.linalg.inv(v_tripod.T_table_cam)
+    gx_h, gy_h = np.meshgrid(np.linspace(0.09, 0.15, 24), np.linspace(-0.11, -0.05, 24))
+    pts_hand_tbl = np.column_stack((gx_h.ravel(), gy_h.ravel(), np.full(gx_h.size, 0.09)))
+    p_hand_cam = (pts_hand_tbl @ T_ct[:3, :3].T) + T_ct[:3, 3]
+    K = v_tripod.cam.K_f64
+    uh = np.rint(K[0, 0] * (p_hand_cam[:, 0] / p_hand_cam[:, 2]) + K[0, 2]).astype(int)
+    vh = np.rint(K[1, 1] * (p_hand_cam[:, 1] / p_hand_cam[:, 2]) + K[1, 2]).astype(int)
+    hand_mask_tripod = np.zeros((240, 320), dtype=bool)
+    for uu, vv, dc in zip(uh, vh, p_hand_cam[:, 2]):
+        if 1 <= uu < 319 and 1 <= vv < 239:
+            v_tripod.depth_raw[vv - 1:vv + 2, uu - 1:uu + 2] = int(round(dc * 1000.0))
+            hand_mask_tripod[vv - 1:vv + 2, uu - 1:uu + 2] = True
+
+    # Build 3D points for Jenga block + unknown tool prop (135 x 30 x 25 mm -> unknown_obstacle in geometry)
+    rng = np.random.default_rng(7)
+    blk_xy = rng.uniform([-0.037, -0.012], [0.037, 0.012], (160, 2))
+    blk_pts = np.hstack((blk_xy, np.full((160, 1), 0.015, dtype=np.float32)))
+    tool_xy = rng.uniform([-0.067, -0.014], [0.067, 0.014], (200, 2)) + np.array([-0.10, 0.08])
+    tool_pts = np.hstack((tool_xy, np.full((200, 1), 0.025, dtype=np.float32)))
+    pts_tbl = np.vstack((blk_pts, tool_pts)).astype(np.float32)
+    rgb_u8 = np.full((len(pts_tbl), 3), 120, dtype=np.uint8)
+
+    def _mask_for_points(view, pts3d):
+        T_c = np.linalg.inv(view.T_table_cam)
+        pc = (pts3d @ T_c[:3, :3].T) + T_c[:3, 3]
+        Kv = view.cam.K_f64
+        u = np.rint(Kv[0, 0] * (pc[:, 0] / pc[:, 2]) + Kv[0, 2]).astype(int)
+        v = np.rint(Kv[1, 1] * (pc[:, 1] / pc[:, 2]) + Kv[1, 2]).astype(int)
+        m = np.zeros((240, 320), dtype=bool)
+        ok = (u >= 2) & (u < 318) & (v >= 2) & (v < 238)
+        for uu, vv in zip(u[ok], v[ok]):
+            m[vv - 2:vv + 3, uu - 2:uu + 3] = True
+        return m
+
+    tool_mask_tripod = _mask_for_points(v_tripod, tool_pts)
+    tool_mask_third = _mask_for_points(v_third, tool_pts)
+
+    def _mock_predictor(role, _rgb, _prompts):
+        if role == 'tripod':
+            return [
+                {'prompt': 'tool', 'confidence': 0.88, 'mask': tool_mask_tripod},
+                {'prompt': 'human hand', 'confidence': 0.92, 'mask': hand_mask_tripod},
+            ]
+        if role == 'third':
+            return [
+                {'prompt': 'tool', 'confidence': 0.84, 'mask': tool_mask_third},
+            ]
+        return []
+
+    sem_eng = YOLOESemanticEngine(predictor_fn=_mock_predictor, min_conf=0.35, min_period_s=0.0)
+    det = GPUObjectDetector(use_gpu=False, semantic_engine=sem_eng)
+    res = det.detect_from_points_and_views(pts_tbl, rgb_u8, views={'tripod': v_tripod, 'third': v_third})
+
+    assert res['learned']['available'] is True
+    assert set(res['supported_classes']) == set(SEMANTIC_CLASSES)
+    assert res['workspace_intrusion']['human_hand'] is True
+    assert res['workspace_intrusion']['confidence'] >= 0.90
+
+    by_cls = {d['class_name']: d for d in res['detections']}
+    # Unmatched Jenga block stays intact via geometry floor (never dropped by YOLOE)
+    assert 'jenga_block' in by_cls
+    assert by_cls['jenga_block']['method'] == 'geometry_footprint_v1'
+    # Unknown 3D prop upgraded to 'tool' with multi-view YOLOE vote while preserving geometry_class
+    assert 'tool' in by_cls
+    assert by_cls['tool']['geometry_class'] == 'unknown_obstacle'
+    assert by_cls['tool']['method'] == 'geometry+yoloe_seg_v1'
+    assert by_cls['tool']['semantic_views'] == ['third', 'tripod']
+    # Hovering human hand back-projected into 3D jenga_table coordinates
+    assert 'human_hand' in by_cls
+    assert abs(by_cls['human_hand']['xyz_m'][2] - 0.09) < 0.025
