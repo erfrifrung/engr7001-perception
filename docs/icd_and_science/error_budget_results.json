@@ -1,0 +1,284 @@
+{
+ "params": {
+  "baseline_m": 0.05,
+  "hfov_deg": 87.0,
+  "width_px": 1280,
+  "subpixel_px": 0.08,
+  "corr_window_px": 7,
+  "focal_px": 674.4192801798159
+ },
+ "free_threshold_mm": 7.5,
+ "requirements_mm_deg": {
+  "xy_mm": 3.0,
+  "z_mm": 2.0,
+  "yaw_deg": 2.0
+ },
+ "sigma_z_mm": {
+  "0.300": 0.214,
+  "0.450": 0.48,
+  "0.600": 0.854,
+  "0.809": 1.553,
+  "1.000": 2.372
+ },
+ "sigma_patch_mm": {
+  "0.300": 0.0154,
+  "0.450": 0.0518,
+  "0.600": 0.1228,
+  "0.809": 0.3011,
+  "1.000": 0.5687
+ },
+ "third_view": {
+  "range_m": 0.809,
+  "incidence_deg": 40.6,
+  "sigma_cell_mm": 1.782,
+  "tilt_deg_for_dd": {
+   "0.1": 0.136,
+   "0.25": 0.34,
+   "0.5": 0.679
+  },
+  "dd_px_needed_for_measured_4p75deg": 3.46
+ },
+ "free_space": {
+  "critical_radius_mm_at_tilt_deg": {
+   "2.5": 171.8,
+   "4.6": 93.2,
+   "4.9": 87.5,
+   "6.0": 71.4
+  },
+  "roi_corner_radius_mm": 226.3,
+  "bias_at_roi_edge_mm_for_measured_tilt": [
+   12.9,
+   13.7
+  ],
+  "measured_board_normal_error_mm_26nov": [
+   -0.6,
+   9.2
+  ],
+  "p_false_free_cell_at_9p2mm_bias": 0.83
+ },
+ "wrist_fk": {
+  "eef_at_home_m": [
+   0.1665,
+   0.0002,
+   0.5594
+  ],
+  "lever_mm_per_mrad_per_joint": [
+   0.236,
+   0.301,
+   0.59,
+   0.593,
+   0.595,
+   0.07
+  ],
+  "mount_rot_0p2deg_mm": 1.571,
+  "tf_skew_50ms_at_dwell_limit_0p010rad_s_mm": 1.192,
+  "tf_skew_50ms_at_0p05rad_s_mm": 5.962,
+  "fixed_board_shift_mm_for_dq1_deg": {
+   "1": 4.1,
+   "5": 20.6,
+   "10": 41.1,
+   "15": 61.6
+  },
+  "dq1_deg_for_70mm_shift": 17.07
+ },
+ "board_projection_xy_mm": {
+  "dz1mm": {
+   "wrist_at_home": 0.0,
+   "third_26nov": 0.86
+  },
+  "dz3mm": {
+   "wrist_at_home": 0.0,
+   "third_26nov": 2.57
+  },
+  "dz6mm": {
+   "wrist_at_home": 0.0,
+   "third_26nov": 5.14
+  }
+ },
+ "yaw_sigma_deg": {
+  "quantisation_only": 0.248,
+  "plus_1mm_edge_noise": 0.496
+ },
+ "budget": {
+  "wrist_at_home_dzboard0mm": {
+   "z": [
+    {
+     "item": "top-face patch noise",
+     "value_mm": 0.052,
+     "source": "model 1+2"
+    },
+    {
+     "item": "disparity offset 0.1 px, offset at pivot",
+     "value_mm": 0.601,
+     "source": "model 3"
+    },
+    {
+     "item": "induced tilt 0.00 deg at rho 100 mm",
+     "value_mm": 0.0,
+     "source": "model 3"
+    },
+    {
+     "item": "uncompensated board thickness",
+     "value_mm": 0.0,
+     "source": "model 5"
+    }
+   ],
+   "z_rss_mm": 0.603,
+   "z_req_mm": 2.0,
+   "xy": [
+    {
+     "item": "heightmap cell quantisation (cell/sqrt12)",
+     "value_mm": 0.577,
+     "source": "config.py:60"
+    },
+    {
+     "item": "board-plane ray projection",
+     "value_mm": 0.0,
+     "source": "model 5"
+    },
+    {
+     "item": "TF skew 50 ms at 0.01 rad/s all joints",
+     "value_mm": 1.192,
+     "source": "model 4, live_node.py:130"
+    },
+    {
+     "item": "wrist mount rotation 0.2 deg",
+     "value_mm": 1.571,
+     "source": "model 4"
+    }
+   ],
+   "xy_rss_mm": 2.055,
+   "xy_req_mm": 3.0
+  },
+  "wrist_at_home_dzboard6mm": {
+   "z": [
+    {
+     "item": "top-face patch noise",
+     "value_mm": 0.052,
+     "source": "model 1+2"
+    },
+    {
+     "item": "disparity offset 0.1 px, offset at pivot",
+     "value_mm": 0.601,
+     "source": "model 3"
+    },
+    {
+     "item": "induced tilt 0.00 deg at rho 100 mm",
+     "value_mm": 0.0,
+     "source": "model 3"
+    },
+    {
+     "item": "uncompensated board thickness",
+     "value_mm": 6.0,
+     "source": "model 5"
+    }
+   ],
+   "z_rss_mm": 6.03,
+   "z_req_mm": 2.0,
+   "xy": [
+    {
+     "item": "heightmap cell quantisation (cell/sqrt12)",
+     "value_mm": 0.577,
+     "source": "config.py:60"
+    },
+    {
+     "item": "board-plane ray projection",
+     "value_mm": 0.0,
+     "source": "model 5"
+    },
+    {
+     "item": "TF skew 50 ms at 0.01 rad/s all joints",
+     "value_mm": 1.192,
+     "source": "model 4, live_node.py:130"
+    },
+    {
+     "item": "wrist mount rotation 0.2 deg",
+     "value_mm": 1.571,
+     "source": "model 4"
+    }
+   ],
+   "xy_rss_mm": 2.055,
+   "xy_req_mm": 3.0
+  },
+  "third_26nov_dzboard0mm": {
+   "z": [
+    {
+     "item": "top-face patch noise",
+     "value_mm": 0.346,
+     "source": "model 1+2"
+    },
+    {
+     "item": "disparity offset 0.1 px, offset at pivot",
+     "value_mm": 1.474,
+     "source": "model 3"
+    },
+    {
+     "item": "induced tilt 0.14 deg at rho 100 mm",
+     "value_mm": 0.237,
+     "source": "model 3"
+    },
+    {
+     "item": "uncompensated board thickness",
+     "value_mm": 0.0,
+     "source": "model 5"
+    }
+   ],
+   "z_rss_mm": 1.532,
+   "z_req_mm": 2.0,
+   "xy": [
+    {
+     "item": "heightmap cell quantisation (cell/sqrt12)",
+     "value_mm": 0.577,
+     "source": "config.py:60"
+    },
+    {
+     "item": "board-plane ray projection",
+     "value_mm": 0.0,
+     "source": "model 5"
+    }
+   ],
+   "xy_rss_mm": 0.577,
+   "xy_req_mm": 3.0
+  },
+  "third_26nov_dzboard6mm": {
+   "z": [
+    {
+     "item": "top-face patch noise",
+     "value_mm": 0.346,
+     "source": "model 1+2"
+    },
+    {
+     "item": "disparity offset 0.1 px, offset at pivot",
+     "value_mm": 1.474,
+     "source": "model 3"
+    },
+    {
+     "item": "induced tilt 0.14 deg at rho 100 mm",
+     "value_mm": 0.237,
+     "source": "model 3"
+    },
+    {
+     "item": "uncompensated board thickness",
+     "value_mm": 6.0,
+     "source": "model 5"
+    }
+   ],
+   "z_rss_mm": 6.193,
+   "z_req_mm": 2.0,
+   "xy": [
+    {
+     "item": "heightmap cell quantisation (cell/sqrt12)",
+     "value_mm": 0.577,
+     "source": "config.py:60"
+    },
+    {
+     "item": "board-plane ray projection",
+     "value_mm": 5.143,
+     "source": "model 5"
+    }
+   ],
+   "xy_rss_mm": 5.175,
+   "xy_req_mm": 3.0
+  }
+ }
+}
