@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -22,8 +23,21 @@ import error_budget_model as m  # noqa: E402
 V3 = REPO / "versions" / "v3"
 
 
+# The ICD and the model cite file:line against this commit (ICD_WP3_TWIN_CONTROL.md header). Later merges
+# shift line numbers, so the line check runs on the pinned commit and the drift check on the working tree.
+PINNED_SHA = "308f663ab3377d739ed68fb88faa2e47f7501e21"
+
+
 def _line(path: Path, lineno: int) -> str:
     return path.read_text(encoding="utf-8").splitlines()[lineno - 1]
+
+
+def _pinned_line(rel: str, lineno: int) -> str | None:
+    r = subprocess.run(["git", "-C", str(REPO), "show", f"{PINNED_SHA}:versions/v3/{rel}"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    return r.stdout.splitlines()[lineno - 1]
 
 
 # ------------------------------------------------------------------------------------------- provenance
@@ -45,8 +59,14 @@ def _line(path: Path, lineno: int) -> str:
     ("ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py", 130, r"robot_tf_max_age_s\", 0\.050"),
 ])
 def test_cited_constants_still_match_code(rel, lineno, pattern):
-    """Every file:line the model and the ICD cite must still say what they claim (guards against drift)."""
-    assert re.search(pattern, _line(V3 / rel, lineno)), f"{rel}:{lineno} no longer matches {pattern!r}"
+    """Every file:line the model and the ICD cite says what they claim at the pinned commit, and the
+    constant still exists unchanged in the current code (guards against value drift, not line shifts)."""
+    pinned = _pinned_line(rel, lineno)
+    if pinned is None:
+        pinned = _line(V3 / rel, lineno)  # no git history (e.g. exported tarball): fall back to the working tree
+    assert re.search(pattern, pinned), f"{rel}:{lineno} @ {PINNED_SHA[:7]} does not match {pattern!r}"
+    current = (V3 / rel).read_text(encoding="utf-8")
+    assert re.search(pattern, current), f"{rel} no longer contains {pattern!r} (cited value changed)"
 
 
 def test_free_threshold_is_half_block_height():
