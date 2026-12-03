@@ -44,6 +44,8 @@ SCENE_TOPIC = '/wp3_live/scene_observation'
 DEFAULT_NS = ('wp3_blocks', 'blocks', 'tracks')
 LIVE = (0.95, 0.55, 0.10, 1.0)      # orange: currently seen by WP3
 STALE = (0.55, 0.55, 0.55, 0.35)    # faded grey: last known pose, not currently seen
+FINGER_LINKS = ['left_outer_knuckle', 'left_inner_knuckle', 'left_finger',
+                'right_outer_knuckle', 'right_inner_knuckle', 'right_finger', 'link_tcp']
 
 
 class WP3SceneBridge(Node):
@@ -63,8 +65,15 @@ class WP3SceneBridge(Node):
         else:
             self.create_subscription(MarkerArray, args.topic, self.on_markers, qos)
             self.get_logger().info(f'listening on {args.topic} (ns={args.ns}); blocks go into frame "{self.frame}"')
+            # Markers carry no status. WP3's health topic says whether the cameras are delivering; while they are
+            # not, an empty marker snapshot means "cannot see", not "blocks left", so removals are held.
+            self.create_subscription(String, args.health_topic, self.on_health, qos)
+        self._health = None            # (monotonic time, ok) from /wp3_live/health; None = never received (mock)
+        self._calib_epoch = None
         self.last_warn = {}
         self.pending_demo_removal = args.remove_demo_block
+        self._was_attached = set()     # objects in the gripper at the previous flush
+        self._released_at = {}         # key -> time it left the gripper (removal grace period)
 
     # ------------------------------------------------------------------ helpers
     def warn(self, key, text, every=5.0):
@@ -91,14 +100,43 @@ class WP3SceneBridge(Node):
         return tuple(float(v) for v in xyz), quat_from_matrix(R)
 
     # ------------------------------------------------------------------ input
+    def on_health(self, msg):
+        try:
+            h = json.loads(msg.data)
+        except Exception:
+            return
+        ep = h.get('calibration_epoch')
+        if ep:
+            prev_ep = getattr(self, '_calib_epoch', None)
+            self._calib_epoch = ep
+            if prev_ep is not None and ep != prev_ep:
+                self.tracker.delete_all()
+                if hasattr(self, 'get_logger'):
+                    self.get_logger().info(f'calibration_epoch changed ({prev_ep} -> {ep}): clearing old-calibration poses')
+        ok = h.get('status', 'ok') == 'ok' and h.get('fallback_mode') not in ('no_valid_stream', None)
+        self._health = (time.monotonic(), ok)
+
+    def wp3_can_see(self):
+        """True if a snapshot may remove blocks: no health topic at all (mock / older WP3), or a recent OK one."""
+        if self._health is None:
+            return True
+        t, ok = self._health
+        return ok and (time.monotonic() - t) <= self.args.health_timeout
+
     def on_markers(self, msg):
         now = time.monotonic()
+        # WP3 publishes DELETEALL followed by every current track: the array is a full snapshot. Blocks that
+        # are no longer listed (retired tracks) must leave the planning scene, or they stay as phantom obstacles.
+        snapshot = any(m.action == Marker.DELETEALL for m in msg.markers)
+        listed = set()
         for m in msg.markers:
             if m.action == Marker.DELETEALL:
                 continue
             if self.args.ns and m.ns not in self.args.ns:
                 continue
             key = scene_id(m.ns, m.id)
+            if m.action != Marker.DELETE and m.type == Marker.CUBE:
+                listed.add(key)
             if m.action == Marker.DELETE:
                 self.tracker.delete(key)
                 continue
@@ -110,8 +148,14 @@ class WP3SceneBridge(Node):
                 continue
             w = self.to_world(m.header.frame_id, m.pose)
             if w is None:
-                continue
+                continue                     # no TF yet: still listed, so the last known pose is kept
             self.tracker.observe(key, dims, w[0], w[1], now)
+        if snapshot:
+            if self.wp3_can_see():
+                self.tracker.retain_only(listed)
+            else:
+                self.warn('blind', 'WP3 reports no valid camera stream (or its health went silent): '
+                                   'keeping last known blocks instead of removing them')
 
     def on_scene_json(self, msg):
         now = time.monotonic()
@@ -120,11 +164,31 @@ class WP3SceneBridge(Node):
         except Exception as e:
             self.warn('json', f'invalid JSON on {self.args.scene_topic}: {e}')
             return
+        status = payload.get('status', 'ok')
+        if status != 'ok':
+            # uncalibrated / no_valid_stream / no_plane / camera_moved / roi_empty: nothing in this message is
+            # usable, and it is not evidence that blocks left. Keep the last known scene; it ages to STALE.
+            self.warn('status', f'WP3 status "{status}" (calibration_epoch={payload.get("calibration_epoch")}): '
+                                f'scene not updated')
+            return
+        ep = payload.get('calibration_epoch')
+        if ep:
+            prev_ep = getattr(self, '_calib_epoch', None)
+            self._calib_epoch = ep
+            if prev_ep is not None and ep != prev_ep:
+                self.tracker.delete_all()
+                if hasattr(self, 'get_logger'):
+                    self.get_logger().info(f'calibration_epoch changed ({prev_ep} -> {ep}): clearing old-calibration poses')
         frame_id = payload.get('frame_id', 'jenga_table')
+        # Every live track (MEASURED, DISPLACED, OCCLUDED, STALE) is listed in each atomic snapshot. A track that
+        # is missing has been retired by WP3, so its collision object is removed.
+        self.tracker.retain_only(scene_id('wp3_blocks', tr.get('track_id', 0)) for tr in payload.get('tracks', ()))
         for tr in payload.get('tracks', ()):
             state = tr.get('state', '')
             if state not in ('MEASURED', 'DISPLACED'):
-                continue
+                continue                     # held / stale tracks keep their last pose (not refreshed)
+            # Collision safety: identity-ambiguous or not-yet-eligible blocks are still physically there, so they
+            # stay obstacles by default. --commit-eligible-only is for a WP5 *target* view, not the collision world.
             if self.args.commit_eligible_only and not tr.get('snapshot_commit_eligible', False):
                 continue
             tid = tr.get('track_id', 0)
@@ -168,15 +232,26 @@ class WP3SceneBridge(Node):
             scene.world.collision_objects.append(
                 CollisionObject(id='jenga_block', operation=CollisionObject.REMOVE))
             self.pending_demo_removal = False
-        actions = self.tracker.actions(time.monotonic())
+        pending = bool(self.tracker.deleted) or bool(self.tracker.latest)
+        # In the gripper: the twin owns it until release. Ask MoveIt first so the tracker leaves those blocks
+        # pending instead of recording an update that was never applied.
+        attached = self.attached_ids() if pending else set()
+        now = time.monotonic()
+        # A block that was just released is often not re-reported yet (WP3 does not see a block in the gripper,
+        # the mock stops publishing it). Hold any removal that was waiting for it for --release-grace seconds,
+        # so it is not deleted from the scene and then re-added a moment later.
+        for k in self._was_attached - attached:
+            self._released_at[k] = now
+        self._was_attached = set(attached)
+        self._released_at = {k: t for k, t in self._released_at.items() if now - t < self.args.release_grace}
+        before = self.tracker.snapshot()
+        actions = self.tracker.actions(now, skip=attached, hold_removals=set(self._released_at))
         if not actions and not scene.world.collision_objects:
             return
-        attached = self.attached_ids() if actions else set()
         log = []
+        new_keys = []
         for act in actions:
             kind, key = act[0], act[1]
-            if key in attached:
-                continue                     # in the gripper: the twin owns it until it is released
             if kind in ('add', 'move'):
                 _, _, dims, xyz, quat = act
                 obj = CollisionObject(id=key, operation=CollisionObject.ADD)
@@ -188,6 +263,8 @@ class WP3SceneBridge(Node):
                 obj.primitive_poses.append(p)
                 scene.world.collision_objects.append(obj)
                 self.colour(scene, key, LIVE)
+                if kind == 'add':
+                    new_keys.append(key)
                 log.append(f'{kind} {key} ({xyz[0]:.3f}, {xyz[1]:.3f}, {xyz[2]:.3f})')
             elif kind == 'stale':
                 self.colour(scene, key, STALE)
@@ -195,12 +272,19 @@ class WP3SceneBridge(Node):
             elif kind == 'remove':
                 scene.world.collision_objects.append(CollisionObject(id=key, operation=CollisionObject.REMOVE))
                 log.append(f'remove {key}')
+        if new_keys and not self.args.no_finger_contact:
+            # v4: the fingers may close around a perceived block (the gripper body and the arm still may not hit it)
+            req = GetPlanningScene.Request()
+            req.components.components = PlanningSceneComponents.ALLOWED_COLLISION_MATRIX
+            acm = self.call(self.get_scene, req).scene.allowed_collision_matrix
+            scene.allowed_collision_matrix = bs.set_acm_entries(acm, {k: FINGER_LINKS for k in new_keys})
         if scene.world.collision_objects or scene.object_colors:
             if self.call(self.apply_scene, ApplyPlanningScene.Request(scene=scene)).success:
                 for line in log:
                     self.get_logger().info(line)
             else:
-                self.get_logger().error('apply_planning_scene failed')
+                self.tracker.restore(before)  # retry on the next flush instead of silently dropping obstacles
+                self.get_logger().error('apply_planning_scene failed; will retry')
 
 
 def main():
@@ -208,10 +292,19 @@ def main():
     ap.add_argument('--topic', default=TOPIC)
     ap.add_argument('--scene-topic', default=SCENE_TOPIC)
     ap.add_argument('--use-scene-json', action='store_true', help='consume /wp3_live/scene_observation JSON directly')
-    ap.add_argument('--commit-eligible-only', action='store_true', help='with --use-scene-json, require snapshot_commit_eligible=True')
+    ap.add_argument('--commit-eligible-only', action='store_true',
+                    help='with --use-scene-json, only insert snapshot_commit_eligible blocks. Leave OFF for the '
+                         'collision world: an identity-ambiguous block is still a physical obstacle. Use it only '
+                         'for a separate WP5 target view.')
     ap.add_argument('--ns', nargs='*', default=list(DEFAULT_NS), help='only these marker namespaces are blocks (excludes wp3_ambiguous by default)')
     ap.add_argument('--stale-after', type=float, default=2.0, help='s unseen before a block is greyed out')
     ap.add_argument('--remove-after', type=float, default=None, help='s unseen before a block is removed')
+    ap.add_argument('--no-finger-contact', action='store_true', help='v4: do not let the fingers touch perceived blocks')
+    ap.add_argument('--health-topic', default='/wp3_live/health')
+    ap.add_argument('--health-timeout', type=float, default=1.0,
+                    help='s; marker snapshots only remove blocks while WP3 health is OK and newer than this')
+    ap.add_argument('--release-grace', type=float, default=1.0,
+                    help='s after the gripper releases a block during which its pending removal is held')
     ap.add_argument('--max-size', type=float, default=0.30, help='m, larger CUBE markers are ignored')
     ap.add_argument('--rate', type=float, default=5.0, help='Hz, planning-scene update rate')
     ap.add_argument('--remove-demo-block', action='store_true')
