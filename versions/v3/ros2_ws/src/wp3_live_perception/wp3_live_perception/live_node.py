@@ -115,6 +115,8 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("visual_prompts_path", "")
         self.declare_parameter("semantic_prompts", "")
         self.declare_parameter("semantic_min_period_s", 0.15)
+        # Z-buffered 2D->3D mask fusion tolerance (mm); <= 0 disables the occlusion test.
+        self.declare_parameter("semantic_zbuffer_tol_mm", 12.0)
         self.declare_parameter("enable_gpu_boundaries", False)
         self.declare_parameter("gpu_mode", "auto")   # auto | on (GPU required, else startup failure) | off
         # V3.1: frame skipping re-publishes cached geometry, so it is opt-in.
@@ -224,12 +226,14 @@ class WP3LivePerceptionNode(Node):
             vp_path = str(self.get_parameter("visual_prompts_path").value) or None
             sem_prompts = str(self.get_parameter("semantic_prompts").value) or None
             sem_period = float(self.get_parameter("semantic_min_period_s").value)
+            zb_mm = float(self.get_parameter("semantic_zbuffer_tol_mm").value)
             det_obj = GPUObjectDetector(
                 weights_path=det_w,
                 use_gpu=use_gpu_flag,
                 prompts=sem_prompts,
                 visual_prompts_path=vp_path,
                 semantic_min_period_s=sem_period,
+                zbuffer_tol_m=(zb_mm / 1000.0) if zb_mm > 0.0 else None,
             )
             self.get_logger().info(
                 f"V4 semantic layer: available={det_obj.learned.get('available')} "
