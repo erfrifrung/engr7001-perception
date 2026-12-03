@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 420 297">
+<title>WP3-GTJ-001 rev A ground-truth stop jig</title>
+<rect x="0" y="0" width="420" height="297" fill="#fff"/>
+<polygon points="10.000,287.000 410.000,287.000 410.000,10.000 10.000,10.000" stroke="#000" stroke-width="0.7" fill="none"/>
+<polygon points="45.000,265.000 196.335,265.000 196.335,109.639 45.000,109.639" stroke="#000" stroke-width="0.5" fill="none"/>
+<polygon points="52.000,263.500 190.335,263.500 190.335,259.500 52.000,259.500" stroke="#000" stroke-width="0.5" fill="none"/>
+<polygon points="46.500,258.000 50.500,258.000 50.500,115.639 46.500,115.639" stroke="#000" stroke-width="0.5" fill="none"/>
+<polygon points="53.500,256.500 76.300,256.500 76.300,233.700 53.500,233.700" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="63.400" y1="245.100" x2="66.400" y2="245.100" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="64.900" y1="246.600" x2="64.900" y2="243.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="64.900" y="243.500" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-OFF00</text>
+<polygon points="56.000,230.700 78.800,230.700 78.800,207.900 56.000,207.900" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="65.900" y1="219.300" x2="68.900" y2="219.300" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="67.400" y1="220.800" x2="67.400" y2="217.800" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="67.400" y="217.700" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-OFF05</text>
+<polygon points="58.500,204.900 81.300,204.900 81.300,182.100 58.500,182.100" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="68.400" y1="193.500" x2="71.400" y2="193.500" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="69.900" y1="195.000" x2="69.900" y2="192.000" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="69.900" y="191.900" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-OFF10</text>
+<polygon points="61.000,179.100 83.800,179.100 83.800,156.300 61.000,156.300" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="70.900" y1="167.700" x2="73.900" y2="167.700" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="72.400" y1="169.200" x2="72.400" y2="166.200" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="72.400" y="166.100" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-OFF15</text>
+<polygon points="95.636,158.056 118.436,158.056 118.436,135.256 95.636,135.256" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="105.536" y1="146.656" x2="108.536" y2="146.656" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="107.036" y1="148.156" x2="107.036" y2="145.156" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="107.036" y="145.056" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-YAW00</text>
+<polygon points="133.444,175.584 153.190,164.185 141.790,144.440 122.044,155.839" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="136.117" y1="160.012" x2="139.117" y2="160.012" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="137.617" y1="161.512" x2="137.617" y2="158.512" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="137.617" y="158.412" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-YAW30</text>
+<polygon points="102.922,193.300 119.044,177.178 102.922,161.056 86.800,177.178" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="101.422" y1="177.178" x2="104.422" y2="177.178" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="102.922" y1="178.678" x2="102.922" y2="175.678" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="102.922" y="175.578" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-YAW45</text>
+<polygon points="175.935,175.584 187.335,155.839 167.589,144.440 156.190,164.185" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="170.262" y1="160.012" x2="173.262" y2="160.012" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="171.762" y1="161.512" x2="171.762" y2="158.512" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="171.762" y="158.412" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-YAW60</text>
+<polygon points="144.236,141.440 144.236,118.639 121.436,118.639 121.436,141.440" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="131.336" y1="130.039" x2="134.336" y2="130.039" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="132.836" y1="131.539" x2="132.836" y2="128.539" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="132.836" y="128.439" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">C-YAW90</text>
+<polygon points="86.800,256.500 124.600,256.500 124.600,243.700 86.800,243.700" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="104.200" y1="250.100" x2="107.200" y2="250.100" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="105.700" y1="251.600" x2="105.700" y2="248.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="105.700" y="248.500" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-OFF00</text>
+<polygon points="89.300,240.700 127.100,240.700 127.100,227.900 89.300,227.900" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="106.700" y1="234.300" x2="109.700" y2="234.300" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="108.200" y1="235.800" x2="108.200" y2="232.800" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="108.200" y="232.700" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-OFF05</text>
+<polygon points="91.800,224.900 129.600,224.900 129.600,212.100 91.800,212.100" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="109.200" y1="218.500" x2="112.200" y2="218.500" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="110.700" y1="220.000" x2="110.700" y2="217.000" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="110.700" y="216.900" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-OFF10</text>
+<polygon points="94.300,209.100 132.100,209.100 132.100,196.300 94.300,196.300" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="111.700" y1="202.700" x2="114.700" y2="202.700" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="113.200" y1="204.200" x2="113.200" y2="201.200" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="113.200" y="201.100" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-OFF15</text>
+<polygon points="147.236,141.440 185.036,141.440 185.036,128.639 147.236,128.639" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="164.636" y1="135.039" x2="167.636" y2="135.039" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="166.136" y1="136.539" x2="166.136" y2="133.539" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="166.136" y="133.439" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-YAW00</text>
+<polygon points="59.900,153.300 92.636,134.400 86.236,123.315 53.500,142.215" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="71.568" y1="138.307" x2="74.568" y2="138.307" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="73.068" y1="139.807" x2="73.068" y2="136.807" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="73.068" y="136.707" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-YAW30</text>
+<polygon points="144.151,214.364 170.880,187.635 161.829,178.584 135.100,205.314" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="151.490" y1="196.474" x2="154.490" y2="196.474" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="152.990" y1="197.974" x2="152.990" y2="194.974" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="152.990" y="194.874" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-YAW45</text>
+<polygon points="146.185,256.500 165.085,223.764 154.000,217.364 135.100,250.100" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="148.593" y1="236.932" x2="151.593" y2="236.932" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="150.093" y1="238.432" x2="150.093" y2="235.432" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="150.093" y="235.332" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-YAW60</text>
+<polygon points="180.885,256.500 180.885,218.700 168.085,218.700 168.085,256.500" stroke="#000" stroke-width="0.35" fill="none"/>
+<line x1="172.985" y1="237.600" x2="175.985" y2="237.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="174.485" y1="239.100" x2="174.485" y2="236.100" stroke="#000" stroke-width="0.13" fill="none"/>
+<text x="174.485" y="236.000" font-size="2.56" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">J-YAW90</text>
+<polygon points="194.835,262.250 194.806,261.957 194.721,261.676 194.582,261.416 194.395,261.190 194.168,261.003 193.909,260.864 193.627,260.779 193.335,260.750 193.042,260.779 192.761,260.864 192.501,261.003 192.274,261.190 192.088,261.416 191.949,261.676 191.864,261.957 191.835,262.250 191.864,262.543 191.949,262.824 192.088,263.084 192.274,263.310 192.501,263.497 192.761,263.636 193.042,263.721 193.335,263.750 193.627,263.721 193.909,263.636 194.168,263.497 194.395,263.310 194.582,263.084 194.721,262.824 194.806,262.543" stroke="#000" stroke-width="0.3" fill="none"/>
+<circle cx="193.335" cy="262.250" r="0.250" stroke="#000" stroke-width="0.2" fill="none"/>
+<text x="195.735" y="261.050" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">D1</text>
+<polygon points="194.835,112.639 194.806,112.347 194.721,112.065 194.582,111.806 194.395,111.579 194.168,111.393 193.909,111.254 193.627,111.168 193.335,111.139 193.042,111.168 192.761,111.254 192.501,111.393 192.274,111.579 192.088,111.806 191.949,112.065 191.864,112.347 191.835,112.639 191.864,112.932 191.949,113.214 192.088,113.473 192.274,113.700 192.501,113.887 192.761,114.025 193.042,114.111 193.335,114.139 193.627,114.111 193.909,114.025 194.168,113.887 194.395,113.700 194.582,113.473 194.721,113.214 194.806,112.932" stroke="#000" stroke-width="0.3" fill="none"/>
+<circle cx="193.335" cy="112.639" r="0.250" stroke="#000" stroke-width="0.2" fill="none"/>
+<text x="195.735" y="111.440" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">D2</text>
+<polygon points="49.250,112.639 49.221,112.347 49.136,112.065 48.997,111.806 48.810,111.579 48.584,111.393 48.324,111.254 48.042,111.168 47.750,111.139 47.458,111.168 47.176,111.254 46.916,111.393 46.690,111.579 46.503,111.806 46.364,112.065 46.279,112.347 46.250,112.639 46.279,112.932 46.364,113.214 46.503,113.473 46.690,113.700 46.916,113.887 47.176,114.025 47.458,114.111 47.750,114.139 48.042,114.111 48.324,114.025 48.584,113.887 48.810,113.700 48.997,113.473 49.136,113.214 49.221,112.932" stroke="#000" stroke-width="0.3" fill="none"/>
+<circle cx="47.750" cy="112.639" r="0.250" stroke="#000" stroke-width="0.2" fill="none"/>
+<text x="50.150" y="111.440" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">D3</text>
+<line x1="46.500" y1="259.500" x2="62.500" y2="259.500" stroke="#000" stroke-width="0.15" stroke-dasharray="4 1 1 1" fill="none"/>
+<line x1="50.500" y1="263.500" x2="50.500" y2="247.500" stroke="#000" stroke-width="0.15" stroke-dasharray="4 1 1 1" fill="none"/>
+<text x="51.700" y="258.500" font-size="2.70" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">0,0</text>
+<polygon points="50.500,178.877 50.500,181.877 53.100,180.377" stroke="#000" stroke-width="0.1" fill="#000"/>
+<line x1="53.100" y1="180.377" x2="58.500" y2="180.377" stroke="#000" stroke-width="0.25" fill="none"/>
+<polygon points="56.000,182.877 61.000,182.877 61.000,177.877 56.000,177.877" stroke="#000" stroke-width="0.3" fill="none"/>
+<text x="58.500" y="181.477" font-size="4.32" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">B</text>
+<polygon points="125.909,259.500 128.909,259.500 127.409,256.900" stroke="#000" stroke-width="0.1" fill="#000"/>
+<line x1="127.409" y1="256.900" x2="127.409" y2="251.500" stroke="#000" stroke-width="0.25" fill="none"/>
+<polygon points="124.909,251.500 129.909,251.500 129.909,246.500 124.909,246.500" stroke="#000" stroke-width="0.3" fill="none"/>
+<text x="127.409" y="250.100" font-size="4.32" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">C</text>
+<line x1="45.000" y1="266.000" x2="45.000" y2="275.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="196.335" y1="266.000" x2="196.335" y2="275.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="45.000" y1="274.000" x2="196.335" y2="274.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="45.000,274.000 47.349,274.855 47.349,273.145" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="196.335,274.000 193.986,273.145 193.986,274.855" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="120.668" y="273.200" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">302.7</text>
+<line x1="44.000" y1="265.000" x2="34.500" y2="265.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="44.000" y1="109.639" x2="34.500" y2="109.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="36.000" y1="265.000" x2="36.000" y2="109.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="36.000,265.000 36.855,262.651 35.145,262.651" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="36.000,109.639 35.145,111.989 36.855,111.989" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="35.200" y="187.320" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 35.200 187.320)" xml:space="preserve">310.7</text>
+<line x1="45.000" y1="266.000" x2="45.000" y2="271.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="50.500" y1="266.000" x2="50.500" y2="271.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="45.000" y1="269.500" x2="50.500" y2="269.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="45.000,269.500 47.349,270.355 47.349,268.645" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="50.500,269.500 48.151,268.645 48.151,270.355" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="47.750" y="268.700" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">11.0</text>
+<line x1="44.000" y1="265.000" x2="39.000" y2="265.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="44.000" y1="259.500" x2="39.000" y2="259.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="40.500" y1="265.000" x2="40.500" y2="259.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="40.500,265.000 41.355,262.651 39.645,262.651" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="40.500,259.500 39.645,261.849 41.355,261.849" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="39.700" y="262.250" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 39.700 262.250)" xml:space="preserve">11.0</text>
+<line x1="46.500" y1="114.639" x2="46.500" y2="103.139" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="50.500" y1="108.639" x2="50.500" y2="103.139" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="46.500" y1="104.639" x2="50.500" y2="104.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="46.500,104.639 48.849,105.495 48.849,103.784" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="50.500,104.639 48.151,103.784 48.151,105.495" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="48.500" y="103.839" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">8</text>
+<line x1="50.500" y1="266.000" x2="50.500" y2="271.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="52.000" y1="266.000" x2="52.000" y2="271.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="50.500" y1="269.500" x2="52.000" y2="269.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="50.500,269.500 52.849,270.355 52.849,268.645" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="52.000,269.500 49.651,268.645 49.651,270.355" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="51.250" y="268.700" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve"></text>
+<text x="53.000" y="269.000" font-size="2.70" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">3 relief</text>
+<text x="120.668" y="282.000" font-size="4.73" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">PLAN  (SCALE 1:2)</text>
+<polygon points="45.000,87.639 196.335,87.639 196.335,84.639 45.000,84.639" stroke="#000" stroke-width="0.5" fill="none"/>
+<polygon points="46.500,84.639 50.500,84.639 50.500,79.639 46.500,79.639" stroke="#000" stroke-width="0.5" fill="none"/>
+<polygon points="52.000,84.639 190.335,84.639 190.335,79.639 52.000,79.639" stroke="#000" stroke-width="0.5" fill="none"/>
+<line x1="53.500" y1="86.139" x2="76.300" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="56.000" y1="86.139" x2="78.800" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="58.500" y1="86.139" x2="81.300" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="61.000" y1="86.139" x2="83.800" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="95.636" y1="86.139" x2="118.436" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="122.044" y1="86.139" x2="153.190" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="86.800" y1="86.139" x2="119.044" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="156.190" y1="86.139" x2="187.335" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="121.436" y1="86.139" x2="144.236" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="86.800" y1="86.139" x2="124.600" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="89.300" y1="86.139" x2="127.100" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="91.800" y1="86.139" x2="129.600" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="94.300" y1="86.139" x2="132.100" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="147.236" y1="86.139" x2="185.036" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="53.500" y1="86.139" x2="92.636" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="135.100" y1="86.139" x2="170.880" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="135.100" y1="86.139" x2="165.085" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="168.085" y1="86.139" x2="180.885" y2="86.139" stroke="#000" stroke-width="0.18" stroke-dasharray="1.5 0.8" fill="none"/>
+<line x1="197.335" y1="87.639" x2="203.835" y2="87.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="197.335" y1="84.639" x2="203.835" y2="84.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="202.335" y1="87.639" x2="202.335" y2="84.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="202.335,87.639 203.190,85.290 201.480,85.290" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="202.335,84.639 201.480,86.989 203.190,86.989" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="201.535" y="86.139" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 201.535 86.139)" xml:space="preserve">6</text>
+<line x1="45.500" y1="84.639" x2="38.500" y2="84.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="45.500" y1="79.639" x2="38.500" y2="79.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="40.000" y1="84.639" x2="40.000" y2="79.639" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="40.000,84.639 40.855,82.290 39.145,82.290" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="40.000,79.639 39.145,81.989 40.855,81.989" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="39.200" y="82.139" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 39.200 82.139)" xml:space="preserve">10</text>
+<polygon points="122.168,87.639 119.168,87.639 120.668,90.239" stroke="#000" stroke-width="0.1" fill="#000"/>
+<line x1="120.668" y1="90.239" x2="120.668" y2="95.639" stroke="#000" stroke-width="0.25" fill="none"/>
+<polygon points="118.168,100.639 123.168,100.639 123.168,95.639 118.168,95.639" stroke="#000" stroke-width="0.3" fill="none"/>
+<text x="120.668" y="99.239" font-size="4.32" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">A</text>
+<text x="140.668" y="76.639" font-size="4.73" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">FRONT ELEVATION  (SCALE 1:2)</text>
+<text x="251.000" y="60.000" font-size="4.05" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" font-weight="bold" xml:space="preserve">DETAIL X: TYPICAL SECTION (SCALE 2:1)</text>
+<polygon points="228.000,83.000 274.000,83.000 274.000,71.000 266.000,71.000 260.000,77.000 254.000,71.000 248.000,71.000 248.000,77.000 234.000,77.000 234.000,71.000 228.000,71.000" stroke="#000" stroke-width="0.5" fill="none"/>
+<line x1="229.500" y1="82.400" x2="234.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="232.000" y1="82.400" x2="236.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="234.500" y1="82.400" x2="239.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="237.000" y1="82.400" x2="241.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="239.500" y1="82.400" x2="244.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="242.000" y1="82.400" x2="246.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="244.500" y1="82.400" x2="249.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="247.000" y1="82.400" x2="251.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="249.500" y1="82.400" x2="254.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="252.000" y1="82.400" x2="256.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="254.500" y1="82.400" x2="259.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="257.000" y1="82.400" x2="261.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="259.500" y1="82.400" x2="264.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="262.000" y1="82.400" x2="266.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="264.500" y1="82.400" x2="269.300" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="267.000" y1="82.400" x2="271.800" y2="77.600" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="269.500" y1="82.400" x2="273.400" y2="78.500" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="272.000" y1="82.400" x2="273.400" y2="81.000" stroke="#000" stroke-width="0.13" fill="none"/>
+<line x1="233.000" y1="77.000" x2="228.500" y2="77.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="233.000" y1="71.000" x2="228.500" y2="71.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="230.000" y1="77.000" x2="230.000" y2="71.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="230.000,77.000 230.855,74.651 229.145,74.651" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="230.000,71.000 229.145,73.349 230.855,73.349" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="229.200" y="74.000" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 229.200 74.000)" xml:space="preserve">3</text>
+<line x1="275.000" y1="83.000" x2="280.500" y2="83.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="275.000" y1="71.000" x2="280.500" y2="71.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="279.000" y1="83.000" x2="279.000" y2="71.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="279.000,83.000 279.855,80.651 278.145,80.651" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="279.000,71.000 278.145,73.349 279.855,73.349" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="278.200" y="77.000" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" transform="rotate(-90 278.200 77.000)" xml:space="preserve">6</text>
+<line x1="254.000" y1="70.000" x2="254.000" y2="63.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="266.000" y1="70.000" x2="266.000" y2="63.500" stroke="#000" stroke-width="0.18" fill="none"/>
+<line x1="254.000" y1="65.000" x2="266.000" y2="65.000" stroke="#000" stroke-width="0.18" fill="none"/>
+<polygon points="254.000,65.000 256.349,65.855 256.349,64.145" stroke="#000" stroke-width="0.1" fill="#000"/>
+<polygon points="266.000,65.000 263.651,64.145 263.651,65.855" stroke="#000" stroke-width="0.1" fill="#000"/>
+<text x="260.000" y="64.200" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" xml:space="preserve">Ø6</text>
+<text x="256.000" y="91.000" font-size="2.70" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">divot: 90° cone, depth 3 (TCP touch-off)</text>
+<text x="228.000" y="87.000" font-size="2.70" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">pocket = block + 2 x clearance</text>
+<text x="228.000" y="101.000" font-size="3.51" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">FEATURE TABLE  (coordinates of centre from datums B | C; depth from top face)</text>
+<text x="228.000" y="105.500" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" font-weight="bold" xml:space="preserve">ID              X       Y   ANG  L x W (+0.10/0)  DEPTH</text>
+<text x="228.000" y="109.600" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-OFF00     28.80   28.80   0.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="112.900" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-OFF05     33.80   80.40   0.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="116.200" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-OFF10     38.80  132.00   0.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="119.500" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-OFF15     43.80  183.60   0.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="122.800" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-YAW00    113.07  225.69   0.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="126.100" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-YAW30    174.23  198.98  30.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="129.400" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-YAW45    104.84  164.64  45.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="132.700" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-YAW60    242.52  198.98  60.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="136.000" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">C-YAW90    164.67  258.92  90.0    45.60 x 45.60    3.0</text>
+<text x="228.000" y="139.300" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-OFF00    110.40   18.80   0.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="142.600" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-OFF05    115.40   50.40   0.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="145.900" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-OFF10    120.40   82.00   0.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="149.200" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-OFF15    125.40  113.60   0.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="152.500" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-YAW00    231.27  248.92   0.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="155.800" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-YAW30     45.14  242.39  30.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="159.100" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-YAW45    204.98  126.05  45.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="162.400" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-YAW60    199.19   45.14  60.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="165.700" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">J-YAW90    247.97   43.80  90.0    75.60 x 25.60    3.0</text>
+<text x="228.000" y="169.000" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">D1         285.67   -5.50   0.0   Ø6.00 90° cone    3.0</text>
+<text x="228.000" y="172.300" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">D2         285.67  293.72   0.0   Ø6.00 90° cone    3.0</text>
+<text x="228.000" y="175.600" font-size="2.97" font-family="Courier New, monospace" text-anchor="start" xml:space="preserve">D3          -5.50  293.72   0.0   Ø6.00 90° cone    3.0</text>
+<text x="228.000" y="181.900" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">NOTES</text>
+<text x="228.000" y="185.300" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">1. Dimensions in mm. Do not scale. Interpret per BS 8888 / ISO 8015 (independency).</text>
+<text x="228.000" y="188.700" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">2. General tolerances ISO 2768-mK unless stated.</text>
+<text x="228.000" y="192.100" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">3. Pocket centre position: ±0.05 (CNC) / ±0.20 (FDM) relative to A | B | C.</text>
+<text x="228.000" y="195.500" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">4. Pocket size = block + 2 x 0.30 clearance, tol +0.10/0. Yaw ±0.1°.</text>
+<text x="228.000" y="198.900" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">5. Internal pocket corners: dog-bone or Ø3 relief so square blocks seat fully.</text>
+<text x="228.000" y="202.300" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">6. Datum faces B and C: flatness 0.05, perpendicular to A within 0.05.</text>
+<text x="228.000" y="205.700" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">7. Frame origin = intersection of B and C at the top face. Source: jig_combined.</text>
+<text x="228.000" y="209.100" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">8. Material: 6082-T6 Al, acetal or MDF (CNC); PLA/PETG 100% walls (FDM).</text>
+<polygon points="250.000,287.000 410.000,287.000 410.000,251.000 250.000,251.000" stroke="#000" stroke-width="0.5" fill="none"/>
+<line x1="250.000" y1="278.000" x2="410.000" y2="278.000" stroke="#000" stroke-width="0.25" fill="none"/>
+<line x1="250.000" y1="269.000" x2="410.000" y2="269.000" stroke="#000" stroke-width="0.25" fill="none"/>
+<line x1="250.000" y1="260.000" x2="410.000" y2="260.000" stroke="#000" stroke-width="0.25" fill="none"/>
+<line x1="330.000" y1="287.000" x2="330.000" y2="251.000" stroke="#000" stroke-width="0.25" fill="none"/>
+<text x="252.000" y="257.500" font-size="3.51" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">TITLE: WP3 GROUND-TRUTH STOP JIG</text>
+<text x="252.000" y="266.500" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">DRAWING No: WP3-GTJ-001   REV A</text>
+<text x="252.000" y="275.500" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">SCALE 1:2 (DETAIL 2:1) ON A3   UNITS mm</text>
+<text x="252.000" y="284.500" font-size="3.38" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">DATE 2026-12-03   SHEET 1/1</text>
+<text x="332.000" y="257.500" font-size="3.24" font-family="Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold" xml:space="preserve">75x25x15 BLOCK + 45 CUBE</text>
+<text x="332.000" y="266.500" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">DRAWN: generate_ground_truth_jig.py</text>
+<text x="332.000" y="275.500" font-size="2.97" font-family="Arial, Helvetica, sans-serif" text-anchor="start" xml:space="preserve">PROJECTION: FIRST ANGLE</text>
+<polygon points="380.000,284.500 389.000,286.000 389.000,278.000 380.000,279.500" stroke="#000" stroke-width="0.3" fill="none"/>
+<line x1="379.000" y1="282.000" x2="390.000" y2="282.000" stroke="#000" stroke-width="0.15" stroke-dasharray="2 0.6 0.4 0.6" fill="none"/>
+<circle cx="396.000" cy="282.000" r="4.000" stroke="#000" stroke-width="0.3" fill="none"/>
+<circle cx="396.000" cy="282.000" r="2.250" stroke="#000" stroke-width="0.3" fill="none"/>
+<line x1="391.000" y1="282.000" x2="401.000" y2="282.000" stroke="#000" stroke-width="0.15" stroke-dasharray="2 0.6 0.4 0.6" fill="none"/>
+</svg>
