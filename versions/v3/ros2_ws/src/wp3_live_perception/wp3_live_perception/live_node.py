@@ -768,19 +768,23 @@ class WP3LivePerceptionNode(Node):
         if self.pub_overlay_flag:
             need_save = self._io_writer is not None and self.save_dir is not None and (self._epoch_id % 15 == 1 or self._epoch_id <= 3)
             need_pub = self.pub_overlay.get_subscription_count() > 0
-            if need_save or need_pub:
-                bgr = render_overlay(
-                    wrist_vi.rgb_img if wrist_vi else None,
-                    side_vi.rgb_img if side_vi else None,
-                    epoch,
-                    tracks,
-                    self.cfg.block,
-                    third_rgb=third_vi.rgb_img if third_vi else None,
-                )
-                if need_pub:
-                    self.pub_overlay.publish(self.bridge.cv2_to_imgmsg(bgr, encoding="bgr8", header=header))
+            ov_args = (
+                wrist_vi.rgb_img if wrist_vi else None,
+                side_vi.rgb_img if side_vi else None,
+                epoch,
+                tracks,
+                self.cfg.block,
+            )
+            ov_third = third_vi.rgb_img if third_vi else None
+            ov_path = self.save_dir / "overlays" / f"overlay_{self._epoch_id:05d}.png" if need_save else None
+            if need_pub:
+                bgr = render_overlay(*ov_args, third_rgb=ov_third)
+                self.pub_overlay.publish(self.bridge.cv2_to_imgmsg(bgr, encoding="bgr8", header=header))
                 if need_save:
-                    self._io_writer.write_png(self.save_dir / "overlays" / f"overlay_{self._epoch_id:05d}.png", bgr)
+                    self._io_writer.write_png(ov_path, bgr, copy=False)  # fresh array, never reused here
+            elif need_save:
+                # Nobody subscribed: render + encode + write the 3840x720 overlay entirely on the writer thread
+                self._io_writer.submit_png_render(ov_path, lambda a=ov_args, t=ov_third: render_overlay(*a, third_rgb=t))
 
         if self._io_writer is not None:
             self._io_writer.write_jsonl(json.dumps(payload))
