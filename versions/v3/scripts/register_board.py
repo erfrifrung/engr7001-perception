@@ -20,6 +20,9 @@ ROLES = ("wrist", "tripod", "third")
 UNIT_GRID = np.array([[(x - 3.5), (2.5 - y), 0]
                       for y in range(6) for x in range(8)])
 VALIDATE = np.array([i % 2 == (i // 8) % 2 for i in range(48)])
+# A fit more than this far from its orientation seed is not trusted: past 90 deg the 180-deg-symmetric board's corner
+# order flips. 45 deg leaves margin; a camera really turned that much needs a new reference (and --flip if needed).
+SEED_MAX_ROTATION_DEG = 45.0
 
 
 def stamp(msg):
@@ -99,7 +102,16 @@ def fit(role, samples, model, seed, optical_from_link, out, grid, flip=False, bo
     T_table_from_board_top[2, 3] = float(board_thickness_m)
     table_from_cam = T_table_from_board_top @ board_top_from_cam
 
+    # The 8x6 board is 180-deg symmetric: the seed alone picks the corner order. If the camera has turned more than
+    # ~90 deg about the board normal since the reference was saved, the nearer order is the WRONG one and the table
+    # frame comes out turned 180 deg (audit P5). Report how far the fit is from the seed so the gate can refuse.
+    seed_rotation_deg = None
+    if seed is not None:
+        R_rel = np.asarray(seed, dtype=float)[:3, :3].T @ board_top_from_cam[:3, :3]
+        seed_rotation_deg = float(np.degrees(np.arccos(np.clip((np.trace(R_rel) - 1.0) / 2.0, -1.0, 1.0))))
+
     info = dict(
+        seed_rotation_deg=seed_rotation_deg,
         board_frames=len(frames),
         heldout_corners_per_frame=int(VALIDATE.sum()),
         heldout_reprojection_rms_px=float(np.sqrt(np.mean(holdout_errors**2))),
@@ -228,6 +240,7 @@ def main():
             item["heldout_reprojection_p95_px"] < 1.5 and item["inter_frame_corner_drift_p95_px"] < 1.5
             and item["board_depth_nonzero_pct"] > 90
             and abs(item["board_normal_depth_error_mm_p05_p50_p95"][1]) < 8
+            and (item.get("seed_rotation_deg") is None or item["seed_rotation_deg"] < SEED_MAX_ROTATION_DEG)
             for item in result["diagnostics"].values()
         )
         result["passed_stationary_smoke_gate"] = qualified

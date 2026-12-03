@@ -1,0 +1,298 @@
+{
+ "P1": {
+  "title": "yaw folding / symmetry helpers",
+  "trials": 200000,
+  "violations": {
+   "fold_range": 0,
+   "fold_congruent": 0,
+   "diff_vs_score": 0,
+   "diff_180_invariant": 0,
+   "square_90": 0
+  }
+ },
+ "P2": {
+  "title": "fit_cuboid_top yaw vs offset from the row axis (row_yaw = 0, ideal 1500-pt top, 0.5 mm noise)",
+  "trials_per_offset": 300,
+  "nominal_dims_mm": [
+   75.0,
+   25.0
+  ],
+  "table": {
+   "0deg": {
+    "yaw_err_deg": {
+     "p50": 0.024,
+     "p95": 0.691
+    },
+    "snapped_to_row": "137/300",
+    "dims_mm_median": [
+     69.2,
+     23.2
+    ]
+   },
+   "1deg": {
+    "yaw_err_deg": {
+     "p50": 1.0,
+     "p95": 1.0
+    },
+    "snapped_to_row": "188/300",
+    "dims_mm_median": [
+     69.1,
+     23.3
+    ]
+   },
+   "2deg": {
+    "yaw_err_deg": {
+     "p50": 2.0,
+     "p95": 2.0
+    },
+    "snapped_to_row": "242/300",
+    "dims_mm_median": [
+     69.1,
+     23.4
+    ]
+   },
+   "3deg": {
+    "yaw_err_deg": {
+     "p50": 3.0,
+     "p95": 3.0
+    },
+    "snapped_to_row": "296/300",
+    "dims_mm_median": [
+     69.0,
+     23.7
+    ]
+   },
+   "4deg": {
+    "yaw_err_deg": {
+     "p50": 4.0,
+     "p95": 4.0
+    },
+    "snapped_to_row": "300/300",
+    "dims_mm_median": [
+     69.0,
+     24.1
+    ]
+   },
+   "5deg": {
+    "yaw_err_deg": {
+     "p50": 5.0,
+     "p95": 5.0
+    },
+    "snapped_to_row": "300/300",
+    "dims_mm_median": [
+     68.9,
+     24.6
+    ]
+   },
+   "6deg": {
+    "yaw_err_deg": {
+     "p50": 6.0,
+     "p95": 6.0
+    },
+    "snapped_to_row": "300/300",
+    "dims_mm_median": [
+     68.8,
+     25.2
+    ]
+   },
+   "7deg": {
+    "yaw_err_deg": {
+     "p50": 7.0,
+     "p95": 7.0
+    },
+    "snapped_to_row": "292/300",
+    "dims_mm_median": [
+     68.6,
+     25.7
+    ]
+   },
+   "8deg": {
+    "yaw_err_deg": {
+     "p50": 8.0,
+     "p95": 8.0
+    },
+    "snapped_to_row": "175/300",
+    "dims_mm_median": [
+     68.8,
+     25.9
+    ]
+   },
+   "9deg": {
+    "yaw_err_deg": {
+     "p50": 0.369,
+     "p95": 9.0
+    },
+    "snapped_to_row": "27/300",
+    "dims_mm_median": [
+     69.1,
+     23.3
+    ]
+   },
+   "10deg": {
+    "yaw_err_deg": {
+     "p50": 0.313,
+     "p95": 1.032
+    },
+    "snapped_to_row": "2/300",
+    "dims_mm_median": [
+     69.2,
+     23.2
+    ]
+   },
+   "12deg": {
+    "yaw_err_deg": {
+     "p50": 0.357,
+     "p95": 0.964
+    },
+    "snapped_to_row": "0/300",
+    "dims_mm_median": [
+     69.2,
+     23.2
+    ]
+   },
+   "15deg": {
+    "yaw_err_deg": {
+     "p50": 0.354,
+     "p95": 0.997
+    },
+    "snapped_to_row": "0/300",
+    "dims_mm_median": [
+     69.1,
+     23.2
+    ]
+   },
+   "30deg": {
+    "yaw_err_deg": {
+     "p50": 0.364,
+     "p95": 0.913
+    },
+    "snapped_to_row": "0/300",
+    "dims_mm_median": [
+     69.1,
+     23.2
+    ]
+   }
+  },
+  "cause": "spans are 4-96th percentiles (+3 mm edge_loss): about 92 % of the true extent, so the true yaw reads 'too small' and a candidate turned a few degrees, whose minor span is inflated by the corners, has the lower size_err. The row candidate wins up to ~8 deg off-row"
+ },
+ "P3": {
+  "title": "fit_cuboid_top invariance to a 180-deg turn of the block",
+  "trials": 1000,
+  "yaw_diff_deg": {
+   "p50": 0.0,
+   "p95": 0.0,
+   "p99": 0.0
+  },
+  "centre_diff_mm": {
+   "p50": 0.727,
+   "p95": 1.826,
+   "p99": 2.368
+  }
+ },
+ "P4": {
+  "title": "TablePlaneCheck vs random camera bumps (1.5 deg / 10 mm sigma per axis)",
+  "trials": 1000,
+  "outcomes": {
+   "caught": 301,
+   "suspect": 439,
+   "ok": 260,
+   "unverified": 0
+  },
+  "missed_moves_max_point_error_mm": {
+   "p50": 26.794,
+   "p95": 50.352,
+   "p99": 65.329
+  },
+  "worst_missed_mm": 86.7,
+  "caught_moves_point_error_mm": {
+   "p50": 40.918,
+   "p95": 65.512,
+   "p99": 78.457
+  },
+  "share_of_missed_with_error_over_10mm": "686/699",
+  "note": "error = largest displacement of a table point within +-0.15 m of the board centre. In-plane slides and pans keep the plane: only the session-start board check (check_calibration_drift.py) sees them"
+ },
+ "P5": {
+  "title": "register_board corner order with a stale seed (camera turned about the board normal since)",
+  "trials_each": 60,
+  "table": {
+   "seed_off_by_0deg": {
+    "correct_order": 60,
+    "flipped_180": 0,
+    "no_board": 0,
+    "cam_pos_err_mm": {
+     "p50": 0.596,
+     "p95": 1.745
+    },
+    "cam_rot_err_deg": {
+     "p50": 0.039,
+     "p95": 0.146
+    }
+   },
+   "seed_off_by_30deg": {
+    "correct_order": 60,
+    "flipped_180": 0,
+    "no_board": 0,
+    "cam_pos_err_mm": {
+     "p50": 0.759,
+     "p95": 2.245
+    },
+    "cam_rot_err_deg": {
+     "p50": 0.054,
+     "p95": 0.249
+    }
+   },
+   "seed_off_by_60deg": {
+    "correct_order": 60,
+    "flipped_180": 0,
+    "no_board": 0,
+    "cam_pos_err_mm": {
+     "p50": 0.609,
+     "p95": 1.765
+    },
+    "cam_rot_err_deg": {
+     "p50": 0.045,
+     "p95": 0.17
+    }
+   },
+   "seed_off_by_85deg": {
+    "correct_order": 60,
+    "flipped_180": 0,
+    "no_board": 0,
+    "cam_pos_err_mm": {
+     "p50": 0.615,
+     "p95": 1.936
+    },
+    "cam_rot_err_deg": {
+     "p50": 0.051,
+     "p95": 0.2
+    }
+   },
+   "seed_off_by_95deg": {
+    "correct_order": 0,
+    "flipped_180": 60,
+    "no_board": 0,
+    "cam_pos_err_mm": null,
+    "cam_rot_err_deg": null
+   },
+   "seed_off_by_120deg": {
+    "correct_order": 0,
+    "flipped_180": 60,
+    "no_board": 0,
+    "cam_pos_err_mm": null,
+    "cam_rot_err_deg": null
+   }
+  },
+  "note": "the 8x6 board is 180-deg symmetric; the seed picks the order. A camera turned > 90 deg about the board normal since the reference was saved gets a table frame turned 180 deg. register_board now reports seed_rotation_deg and fails the smoke gate above 45 deg (this audit)"
+ },
+ "P6": {
+  "title": "GPU geometry detector yaw (cv2.minAreaRect, long axis) vs truth",
+  "trials": 500,
+  "yaw_err_deg": {
+   "p50": 0.291,
+   "p95": 0.849,
+   "p99": 1.201
+  },
+  "no_detection": 0
+ }
+}
