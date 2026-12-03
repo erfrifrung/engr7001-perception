@@ -1,0 +1,5 @@
+# Tested versions for generate_ground_truth_jig.py and its tests (Python 3.10+; tested on 3.13).
+reportlab==5.0.1   # PDF template and drawing
+pypdf==6.17.0      # tests only
+pytest==9.1.1      # tests only
+# Optional: poppler-utils (pdftoppm) enables the raster 100 mm ruler test.
