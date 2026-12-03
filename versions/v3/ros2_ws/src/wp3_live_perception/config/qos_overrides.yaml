@@ -1,0 +1,45 @@
+# rosbag2 QoS overrides for WP3 lab recordings (ROS 2 Jazzy).
+#
+# Usage (from versions/v3, after `source scripts/lab_env.sh`):
+#   ros2 bag record \
+#     --qos-profile-overrides-path ros2_ws/src/wp3_live_perception/config/qos_overrides.yaml \
+#     /perception/wrist/gyro/sample /perception/wrist/accel/sample \
+#     /perception/wrist/color/image_raw /perception/wrist/aligned_depth_to_color/image_raw \
+#     /wp3_live/scene_observation /wp3_live/health /tf /tf_static /joint_states
+#
+# Why the gyro needs this: the RealSense IMU publishes ~200-400 Hz small messages, typically with sensor-data
+# QoS (BEST_EFFORT, KEEP_LAST, shallow depth; confirm with `ros2 topic info -v /perception/wrist/gyro/sample`). The recorder's subscription to it shares the process and the
+# SHM/UDP transport with 1280x720 RGB + depth at 15 Hz (scripts/start_camera.sh:17-21), so a shallow
+# history overflows between executor spins and samples are silently discarded. A BEST_EFFORT request is
+# also the only reliability that matches both a BEST_EFFORT and a RELIABLE publisher, so these overrides
+# cannot create an incompatible-QoS pairing (a RELIABLE subscription to a BEST_EFFORT publisher receives
+# nothing).
+#
+# Also check the camera actually publishes the IMU: scripts/start_camera.sh does not pass
+# enable_gyro:=true / enable_accel:=true, and realsense2_camera 4.x leaves both off by default
+# (check with `ros2 param get /perception/wrist enable_gyro`).
+# `ros2 topic hz /perception/wrist/gyro/sample` must show a rate before recording.
+#
+# Keys follow rosbag2's override format: history, depth, reliability, durability (+ optional deadline,
+# lifespan, liveliness, liveliness_lease_duration, avoid_ros_namespace_conventions).
+/perception/wrist/gyro/sample:
+  history: keep_last
+  depth: 2000
+  reliability: best_effort
+  durability: volatile
+/perception/wrist/accel/sample:
+  history: keep_last
+  depth: 2000
+  reliability: best_effort
+  durability: volatile
+# Tripod / third cameras are fixed, but keep their IMUs recordable too if they are enabled.
+/perception/tripod/gyro/sample:
+  history: keep_last
+  depth: 2000
+  reliability: best_effort
+  durability: volatile
+/perception/third/gyro/sample:
+  history: keep_last
+  depth: 2000
+  reliability: best_effort
+  durability: volatile

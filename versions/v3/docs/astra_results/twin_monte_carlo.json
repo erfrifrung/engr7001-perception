@@ -1,0 +1,497 @@
+{
+ "E1": {
+  "title": "touch-off: 180-deg corner-label flip",
+  "trials": 2000,
+  "rms_mm_correct": {
+   "p50": 0.94,
+   "p95": 1.361,
+   "p99": 1.528
+  },
+  "rms_mm_flipped": {
+   "p50": 0.94,
+   "p95": 1.361,
+   "p99": 1.527
+  },
+  "yaw_error_deg_flipped": {
+   "p50": 179.848,
+   "p95": 179.986,
+   "p99": 179.997
+  },
+  "flips_rejected_by_fit_table_tf": "0/2000",
+  "verdict": "a reversed corner order gives an identical RMS and a table frame turned 180 deg; fit_table_tf.py ACCEPTs and activates it"
+ },
+ "E2": {
+  "title": "touch-off accuracy (fingertip noise x corner set)",
+  "trials_each": 1000,
+  "table": {
+   "sigma=0.5mm n=4 planar": {
+    "origin_mm": {
+     "p50": 0.381,
+     "p95": 0.677
+    },
+    "rot_deg": {
+     "p50": 0.245,
+     "p95": 0.434
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 0.819,
+     "p95": 1.547
+    }
+   },
+   "sigma=0.5mm n=4 3d": {
+    "origin_mm": {
+     "p50": 0.374,
+     "p95": 0.692
+    },
+    "rot_deg": {
+     "p50": 0.338,
+     "p95": 0.631
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 0.973,
+     "p95": 1.99
+    }
+   },
+   "sigma=0.5mm n=2 planar": {
+    "origin_mm": {
+     "p50": 0.532,
+     "p95": 0.978
+    },
+    "rot_deg": {
+     "p50": 0.276,
+     "p95": 0.522
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 0.976,
+     "p95": 2.001
+    }
+   },
+   "sigma=0.5mm n=16 planar": {
+    "origin_mm": {
+     "p50": 0.19,
+     "p95": 0.353
+    },
+    "rot_deg": {
+     "p50": 0.218,
+     "p95": 0.397
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 0.605,
+     "p95": 1.265
+    }
+   },
+   "sigma=1.0mm n=4 planar": {
+    "origin_mm": {
+     "p50": 0.772,
+     "p95": 1.35
+    },
+    "rot_deg": {
+     "p50": 0.324,
+     "p95": 0.711
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 1.322,
+     "p95": 2.765
+    }
+   },
+   "sigma=1.0mm n=4 3d": {
+    "origin_mm": {
+     "p50": 0.763,
+     "p95": 1.355
+    },
+    "rot_deg": {
+     "p50": 0.69,
+     "p95": 1.33
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 1.987,
+     "p95": 4.123
+    }
+   },
+   "sigma=1.0mm n=2 planar": {
+    "origin_mm": {
+     "p50": 1.086,
+     "p95": 2.015
+    },
+    "rot_deg": {
+     "p50": 0.394,
+     "p95": 0.942
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 1.811,
+     "p95": 4.035
+    }
+   },
+   "sigma=1.0mm n=16 planar": {
+    "origin_mm": {
+     "p50": 0.39,
+     "p95": 0.72
+    },
+    "rot_deg": {
+     "p50": 0.284,
+     "p95": 0.572
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 1.003,
+     "p95": 2.082
+    }
+   },
+   "sigma=2.0mm n=4 planar": {
+    "origin_mm": {
+     "p50": 1.484,
+     "p95": 2.767
+    },
+    "rot_deg": {
+     "p50": 0.495,
+     "p95": 1.278
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 2.408,
+     "p95": 5.338
+    }
+   },
+   "sigma=2.0mm n=4 3d": {
+    "origin_mm": {
+     "p50": 1.554,
+     "p95": 2.777
+    },
+    "rot_deg": {
+     "p50": 1.326,
+     "p95": 2.524
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 3.843,
+     "p95": 8.289
+    }
+   },
+   "sigma=2.0mm n=2 planar": {
+    "origin_mm": {
+     "p50": 2.174,
+     "p95": 3.854
+    },
+    "rot_deg": {
+     "p50": 0.646,
+     "p95": 1.785
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 3.345,
+     "p95": 7.553
+    }
+   },
+   "sigma=2.0mm n=16 planar": {
+    "origin_mm": {
+     "p50": 0.774,
+     "p95": 1.432
+    },
+    "rot_deg": {
+     "p50": 0.405,
+     "p95": 0.972
+    },
+    "point_150mm_off_centre_mm": {
+     "p50": 1.588,
+     "p95": 3.775
+    }
+   }
+  }
+ },
+ "E3": {
+  "title": "quaternion round trips incl. exact 180-deg rotations",
+  "matrices": 5006,
+  "worst_abs_error": {
+   "wp3_link": 1.1102230246251565e-15,
+   "wrist_mount_tf": 1.1102230246251565e-15,
+   "twin_grasp": 9.992007221626409e-16
+  },
+  "yaw_of_quat_roundtrip_ok": true
+ },
+ "E4": {
+  "title": "envelope ignores block yaw (axis-aligned boxes)",
+  "trials_per_yaw": 5000,
+  "tcp_inside_turned_block_but_no_slowdown_by_yaw": {
+   "0": "0/1381",
+   "30": "3/1354",
+   "45": "90/1339",
+   "60": "184/1382",
+   "90": "353/1343",
+   "180": "0/1358"
+  },
+  "with_world_aabb_fix_misses": 0,
+  "verdict": "0 and 180 deg are exact; at 90 deg about a quarter of the TCP points that are physically inside the block (over its ends) get no slow-down at all. The world-AABB fix (twin_grasp.world_aabb_dims) misses none"
+ },
+ "E5": {
+  "title": "speed scale moving further INTO an obstacle / below the floor",
+  "samples_depth_mm_clearance_mm_scale": [
+   [
+    0.0,
+    0.0,
+    0.15
+   ],
+   [
+    5.0,
+    -5.0,
+    0.15
+   ],
+   [
+    10.0,
+    -10.0,
+    0.15
+   ],
+   [
+    15.0,
+    -15.0,
+    0.15
+   ],
+   [
+    20.0,
+    -20.0,
+    0.15
+   ],
+   [
+    25.0,
+    -20.0,
+    1.0
+   ],
+   [
+    30.0,
+    -15.0,
+    1.0
+   ],
+   [
+    35.0,
+    -10.0,
+    1.0
+   ],
+   [
+    40.0,
+    -12.0,
+    0.15
+   ]
+  ],
+  "full_speed_while_inside": [
+   [
+    23.0,
+    -22.0,
+    1.0
+   ],
+   [
+    24.0,
+    -21.0,
+    1.0
+   ],
+   [
+    25.0,
+    -20.0,
+    1.0
+   ],
+   [
+    26.0,
+    -19.0,
+    1.0
+   ],
+   [
+    27.0,
+    -18.0,
+    1.0
+   ],
+   [
+    28.0,
+    -17.0,
+    1.0
+   ],
+   [
+    29.0,
+    -16.0,
+    1.0
+   ],
+   [
+    30.0,
+    -15.0,
+    1.0
+   ],
+   [
+    31.0,
+    -14.0,
+    1.0
+   ],
+   [
+    32.0,
+    -13.0,
+    1.0
+   ],
+   [
+    33.0,
+    -12.0,
+    1.0
+   ],
+   [
+    34.0,
+    -11.0,
+    1.0
+   ],
+   [
+    35.0,
+    -10.0,
+    1.0
+   ],
+   [
+    36.0,
+    -9.0,
+    1.0
+   ]
+  ],
+  "below_floor_10mm": {
+   "enabled": true,
+   "min_clearance_mm": -10.0,
+   "nearest": "table_floor",
+   "speed_scale": 0.15
+  },
+  "verdict": "never 0: the envelope only slows to min_scale (0.15); the hard limit for the floor is max_length() in etee_hold, for blocks only MoveIt. Deeper than the shallowest side, the push normal flips sideways and a straight-down move is no longer \"inward\": full speed inside a block"
+ },
+ "E6": {
+  "title": "lowest_tool_z vs tool model with finger width and gripper body (tilt <= 60 deg)",
+  "trials": 10000,
+  "underestimate_mm": {
+   "p50": 3.883,
+   "p95": 8.731,
+   "p99": 15.465
+  },
+  "max_mm": 29.56,
+  "note": "finger half-width 10.5 mm and body box are ESTIMATES; measure the gripper before relying on the numbers"
+ },
+ "E7": {
+  "title": "two-waypoint joint-space segments that pass check_trajectory_points but dip below the margin",
+  "segments": 2000,
+  "dipping_segments": 0,
+  "worst_dip_mm": 0.0,
+  "note": "real trajectories are densely sampled by MoveIt, so the exposure is the spacing of the points the gate sees, not these synthetic 2-point segments"
+ },
+ "E8": {
+  "title": "hand-eye Monte Carlo (8 reviewed poses, lab third-camera geometry, encoder noise 0.01 deg)",
+  "trials_per_sigma": 15,
+  "table": {
+   "0.1px": {
+    "T_world_cam_mm": {
+     "p50": 0.417,
+     "p95": 0.596
+    },
+    "T_world_cam_deg": {
+     "p50": 0.033,
+     "p95": 0.062
+    },
+    "point_0.6m_ahead_mm": {
+     "p50": 0.234,
+     "p95": 0.523
+    },
+    "tag_mount_0deg_chosen": "15/15",
+    "calib_store_accepts": "15/15"
+   },
+   "0.3px": {
+    "T_world_cam_mm": {
+     "p50": 0.379,
+     "p95": 0.577
+    },
+    "T_world_cam_deg": {
+     "p50": 0.044,
+     "p95": 0.055
+    },
+    "point_0.6m_ahead_mm": {
+     "p50": 0.225,
+     "p95": 0.416
+    },
+    "tag_mount_0deg_chosen": "15/15",
+    "calib_store_accepts": "15/15"
+   },
+   "0.6px": {
+    "T_world_cam_mm": {
+     "p50": 0.572,
+     "p95": 0.834
+    },
+    "T_world_cam_deg": {
+     "p50": 0.063,
+     "p95": 0.093
+    },
+    "point_0.6m_ahead_mm": {
+     "p50": 0.522,
+     "p95": 0.681
+    },
+    "tag_mount_0deg_chosen": "15/15",
+    "calib_store_accepts": "15/15"
+   },
+   "1.0px": {
+    "T_world_cam_mm": {
+     "p50": 0.926,
+     "p95": 1.578
+    },
+    "T_world_cam_deg": {
+     "p50": 0.084,
+     "p95": 0.161
+    },
+    "point_0.6m_ahead_mm": {
+     "p50": 0.619,
+     "p95": 1.517
+    },
+    "tag_mount_0deg_chosen": "15/15",
+    "calib_store_accepts": "15/15"
+   }
+  }
+ },
+ "E9": {
+  "title": "wrist mount: arm not exactly at HOME_Q when Stage A ran (error of a seen point 0.35 m ahead)",
+  "trials": 2000,
+  "table": {
+   "joint_sigma=0.05deg": {
+    "p50": 0.65,
+    "p95": 1.323
+   },
+   "joint_sigma=0.2deg": {
+    "p50": 2.576,
+    "p95": 5.112
+   },
+   "joint_sigma=0.5deg": {
+    "p50": 6.511,
+    "p95": 12.882
+   },
+   "joint_sigma=1.0deg": {
+    "p50": 12.984,
+    "p95": 25.657
+   }
+  },
+  "note": "wrist_mount_tf.py assumes the fit was taken at build_scene.HOME_Q; the board JSON does not record the joint angles it was taken at"
+ },
+ "E10": {
+  "title": "wrist vs fixed cameras disagreement on one block (table calib error 2 mm / 0.3 deg sigma)",
+  "trials": 2000,
+  "at_home_mm": {
+   "p50": 0.0,
+   "p95": 0.0
+  },
+  "away_from_home_mm": {
+   "p50": 2.889,
+   "p95": 5.577
+  },
+  "verdict": "at Home the two views agree by construction; away from Home a table-calibration error makes the wrist view and the fixed views disagree (duplicate/ghost obstacles in MoveIt)"
+ },
+ "E11": {
+  "title": "calibration store acceptance edge cases",
+  "nan_quality_accepted": false,
+  "nan_reasons": [
+   "fit rms nan mm > 1.5",
+   "fit rms nan deg > 0.5",
+   "held-out rms nan mm > 2.5",
+   "|z floor residual| nan mm > 4.0"
+  ],
+  "two_point_touch_off_accepted": false,
+  "two_point_reasons": [
+   "touch-off uses 2 points < 3 (no redundancy)"
+  ],
+  "none_quality_field": [
+   false,
+   [
+    "fit rms None mm > 1.5",
+    "fit rms nan deg > 0.5",
+    "held-out rms nan mm > 2.5",
+    "|z floor residual| nan mm > 4.0"
+   ]
+  ]
+ }
+}
