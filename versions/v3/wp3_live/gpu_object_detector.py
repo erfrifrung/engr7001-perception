@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 from wp3_live.rocm_venv_bridge import maybe_attach_rocm_site_packages
+from wp3_live.semantic_contours import summarize_semantic_masks
 
 
 @dataclass
@@ -850,6 +851,8 @@ class GPUObjectDetector:
             'latency_ms': round((time.perf_counter() - t0) * 1000.0, 2),
             'count': len(out_dets),
             'detections': out_dets,
+            # display-only 16-vertex outlines of each YOLOE mask, in each camera's native pixels
+            'semantic_masks': summarize_semantic_masks(sem_by_role),
             'advisory_only': True,
         }
 
