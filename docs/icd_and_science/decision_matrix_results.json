@@ -1,0 +1,65 @@
+{
+ "criteria": [
+  [
+   "accuracy",
+   "Accuracy / wrong-pose safety",
+   0.3
+  ],
+  [
+   "latency",
+   "Latency vs 150 ms age bound",
+   0.2
+  ],
+  [
+   "occlusion",
+   "Occlusion resilience",
+   0.15
+  ],
+  [
+   "cost",
+   "BOM cost per cell",
+   0.1
+  ],
+  [
+   "energy",
+   "GPU energy",
+   0.1
+  ],
+  [
+   "licence",
+   "Licensing (AGPL-3.0 / NVIDIA)",
+   0.1
+  ],
+  [
+   "maturity",
+   "Integration maturity / risk",
+   0.05
+  ]
+ ],
+ "camera_breakeven_occlusion_weight": 0.15000000000000013,
+ "camera_breakeven_cost_weight": 0.09999999999999964,
+ "pipelines": {
+  "totals": {
+   "CPU geometry (V2 tuned, M1 default)": 4.25,
+   "V3 region solver (prove/adaptive)": 4.199999999999999,
+   "ROCm YOLOE-26s-seg (advisory layer)": 2.3499999999999996,
+   "FoundationPose (CUDA, model-based)": 1.5999999999999999
+  },
+  "win_rates": {
+   "CPU geometry (V2 tuned, M1 default)": 0.60075,
+   "V3 region solver (prove/adaptive)": 0.39925,
+   "ROCm YOLOE-26s-seg (advisory layer)": 0.0,
+   "FoundationPose (CUDA, model-based)": 0.0
+  }
+ },
+ "cameras": {
+  "totals": {
+   "2 cameras (wrist + tripod)": 3.95,
+   "3 cameras (+ third, 40.6 deg)": 3.95
+  },
+  "win_rates": {
+   "2 cameras (wrist + tripod)": 0.49625,
+   "3 cameras (+ third, 40.6 deg)": 0.50375
+  }
+ }
+}
