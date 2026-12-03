@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import queue
 import threading
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -22,6 +22,8 @@ class AsyncIOArtifactWriter:
         self._pending_png = 0
         self.dropped_png = 0
         self.dropped_jsonl = 0
+        self.written_png = 0
+        self.failed_png = 0
         self._written_jsonl = 0
         self._stopped = False
 
@@ -43,22 +45,41 @@ class AsyncIOArtifactWriter:
             self.dropped_jsonl += 1
             return False
 
-    def write_png(self, path: Path, bgr: np.ndarray) -> bool:
-        if self._stopped:
-            return False
+    def _reserve_png_slot(self) -> bool:
         with self._lock:
             if self._pending_png >= self.max_pending_png:
                 self.dropped_png += 1
                 return False
             self._pending_png += 1
+            return True
+
+    def _enqueue_png(self, kind: str, payload: Any) -> bool:
         try:
-            self._q.put_nowait(("png", (Path(path), np.ascontiguousarray(bgr).copy())))
+            self._q.put_nowait((kind, payload))
             return True
         except queue.Full:
             with self._lock:
                 self._pending_png = max(0, self._pending_png - 1)
                 self.dropped_png += 1
             return False
+
+    def write_png(self, path: Path, bgr: np.ndarray, *, copy: bool = True) -> bool:
+        """Queue an already-rendered image.  `copy=False` when the caller hands over a fresh array it won't reuse."""
+        if self._stopped or not self._reserve_png_slot():
+            return False
+        arr = np.ascontiguousarray(bgr)
+        return self._enqueue_png("png", (Path(path), arr.copy() if copy else arr))
+
+    def submit_png_render(self, path: Path, render_fn: Callable[[], np.ndarray]) -> bool:
+        """Queue a deferred render + PNG encode + write, so the hot loop pays neither the 3840x720 compose nor I/O.
+
+        `render_fn` runs on the writer thread and must only read per-epoch objects that the caller will not
+        mutate afterwards (live_node passes freshly decoded RGB arrays, the epoch result and the new track list).
+        Bounded by the same `max_pending_png` budget as `write_png`; when full the frame is dropped, never queued.
+        """
+        if self._stopped or not self._reserve_png_slot():
+            return False
+        return self._enqueue_png("png_render", (Path(path), render_fn))
 
     def _run(self) -> None:
         pending_lines = 0
@@ -74,11 +95,15 @@ class AsyncIOArtifactWriter:
                     if pending_lines >= self.flush_every or self._q.empty():
                         self._log_fh.flush()
                         pending_lines = 0
-            elif kind == "png":
-                out_path, bgr = payload
+            elif kind in ("png", "png_render"):
+                out_path, item = payload
                 try:
+                    bgr = item() if kind == "png_render" else item
                     out_path.parent.mkdir(parents=True, exist_ok=True)
                     cv2.imwrite(str(out_path), bgr)
+                    self.written_png += 1
+                except Exception:  # noqa: BLE001  a bad overlay must never kill the writer thread
+                    self.failed_png += 1
                 finally:
                     with self._lock:
                         self._pending_png = max(0, self._pending_png - 1)
