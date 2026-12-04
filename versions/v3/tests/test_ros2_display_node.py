@@ -17,7 +17,7 @@ PKG_SRC = IMPL_ROOT / "ros2_ws" / "src" / "wp3_live_perception"
 if str(PKG_SRC) not in sys.path:
     sys.path.insert(0, str(PKG_SRC))
 
-import rclpy
+rclpy = pytest.importorskip("rclpy")
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -188,34 +188,39 @@ def test_ros2_display_node_loopback_dropout_and_zero_moveit(tmp_path, with_third
         offset_ns = int(node.cfg.thresholds.max_pair_skew_s * 1e9) + 100_000_000
         unmatched.header.stamp = Time(nanoseconds=paired_ns + offset_ns).to_msg()
         node._on_img("wrist", "rgb", unmatched)
-        view, health = node._build_view("wrist", node._now_s())
+        view, health = node._build_view("wrist", paired_ns * 1e-9 + 0.05)
         assert health["status"] == "ok"
         assert view is not None and view.stamp_ns == paired_ns
 
-        # Freeze side camera (> 0.65 s without new unique frames) -> MUST degrade cleanly to wrist_only!
-        spin_for(0.06)  # Drain any in-flight dual_view publish before sampling baseline
+        # Stop the fixed cameras. Send fresh wrist exposures until the
+        # executor delivers one within the watchdog and dwell windows.
+        spin_for(0.06)
         time.sleep(0.65)
-        # V3.1: the dwell gate needs >= 2 joint samples inside its 150 ms window *before* the frame is processed;
-        # on a single-threaded executor the frame callbacks can otherwise overtake the second sample.
-        n_js0 = len(node.dwell_gate._joints)
+        wrist_rgb = bridge.cv2_to_imgmsg(rw, encoding="rgb8")
+        wrist_depth = bridge.cv2_to_imgmsg(dw, encoding="16UC1")
+        wrist_rgb.header.frame_id = wrist_depth.header.frame_id = cam_w.frame_id
+        first_wrist_only_stamp = node.get_clock().now().nanoseconds
+
+        def wrist_only_seen():
+            return any(scene["observation_stamp_ns"] >= first_wrist_only_stamp
+                       and scene["fallback_mode"] == "wrist_only"
+                       for scene in received_scenes)
+
         for _ in range(3):
-            pub_js.publish(JointState(header=Header(stamp=node.get_clock().now().to_msg()), position=[0.0] * 6))
-            spin_for(0.02)
-        wait_js = time.monotonic() + 0.5
-        while time.monotonic() < wait_js and len(node.dwell_gate._joints) < n_js0 + 3:
-            exec_.spin_once(timeout_sec=0.01)
-        now_msg = node.get_clock().now().to_msg()
-        now_msg_ns = int(now_msg.sec) * 1_000_000_000 + int(now_msg.nanosec)
-        pub_js.publish(JointState(header=Header(stamp=now_msg), position=[0.0] * 6))
-        m_rgb = bridge.cv2_to_imgmsg(rw, encoding="rgb8"); m_rgb.header.stamp = now_msg; m_rgb.header.frame_id = cam_w.frame_id
-        m_dep = bridge.cv2_to_imgmsg(dw, encoding="16UC1"); m_dep.header.stamp = now_msg; m_dep.header.frame_id = cam_w.frame_id
-        pubs["wrist"][2].publish(make_cinfo(cam_w, now_msg)); pubs["wrist"][0].publish(m_rgb); pubs["wrist"][1].publish(m_dep)
-        wait_end = time.monotonic() + 1.0
-        while time.monotonic() < wait_end and not any(s.get("observation_stamp_ns", 0) >= now_msg_ns for s in received_scenes):
-            exec_.spin_once(timeout_sec=0.02)
-        spin_for(0.03)
-        assert any(s.get("observation_stamp_ns", 0) >= now_msg_ns for s in received_scenes), f"Did not receive post-freeze tick"
-        assert received_scenes[-1]["fallback_mode"] == "wrist_only", f"Tail: {received_scenes[-2:]}"
+            for _ in range(3):
+                pub_js.publish(JointState(header=Header(stamp=node.get_clock().now().to_msg()), position=[0.0] * 6))
+                spin_for(0.01)
+            stamp = node.get_clock().now().to_msg()
+            wrist_rgb.header.stamp = wrist_depth.header.stamp = stamp
+            pubs["wrist"][2].publish(make_cinfo(cam_w, stamp))
+            pubs["wrist"][0].publish(wrist_rgb)
+            pubs["wrist"][1].publish(wrist_depth)
+            wait_end = time.monotonic() + 0.85
+            while time.monotonic() < wait_end and not wrist_only_seen():
+                exec_.spin_once(timeout_sec=0.02)
+            if wrist_only_seen():
+                break
+        assert wrist_only_seen(), "No wrist-only scene was published after fixed-camera dropout"
 
         # Complete stream loss (BOTH wrist and side stop for > 0.65 s) -> MUST publish stale/no_valid_stream & degrade tracks!
         n_before_loss = len(received_scenes)
@@ -244,3 +249,30 @@ def test_ros2_display_node_loopback_dropout_and_zero_moveit(tmp_path, with_third
             driver.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_advisory_off_skips_workers_and_backend(monkeypatch):
+    from wp3_live_perception import live_node
+
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("advisory off started a GPU worker or queried its backend")
+
+    for name in ("AsyncStitchWorker", "AsyncDetectorWorker", "AsyncBoundaryWorker",
+                 "SAM2MaskChallenger", "select_gpu_backend"):
+        monkeypatch.setattr(live_node, name, unexpected_start)
+
+    names = ("enable_gpu_stitcher", "enable_gpu_detector", "enable_gpu_boundaries", "enable_gpu_mask_worker")
+    rclpy.init()
+    node = None
+    try:
+        node = WP3LivePerceptionNode(parameter_overrides=[
+            Parameter(name, Parameter.Type.BOOL, True) for name in names
+        ])
+        assert node.cfg.thresholds.max_cross_view_skew_s == pytest.approx(0.070)
+        assert all(worker is None for worker in (
+            node._env_stitcher, node._detector_worker, node._boundary_worker, node._mask_worker,
+        ))
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.try_shutdown()

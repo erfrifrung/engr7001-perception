@@ -9,6 +9,21 @@ from .fusion_tracker import TrackedBlock
 from .policies import EpochResult
 
 
+def track_dimensions(fit, block) -> tuple[float, float, float, str]:
+    """Measured footprint and configured thickness, in metres.
+
+    The fitter estimates centre Z from the observed top and the configured
+    thickness. On a stack, the table-relative top is not the object thickness.
+    """
+    height = float(block.height_m)
+    if not getattr(fit, "footprint_measured", True):
+        return float(block.major_m), float(block.minor_m), height, "configured_prior"
+    dims = tuple(fit.dims_mm or ())
+    if len(dims) == 2 and all(np.isfinite(value) and 3.0 <= value <= 400.0 for value in dims):
+        return float(max(dims)) / 1000.0, float(min(dims)) / 1000.0, height, "measured"
+    return float(block.major_m), float(block.minor_m), height, "fallback_prior"
+
+
 def build_atomic_scene_payload(
     epoch: EpochResult,
     tracks: list[TrackedBlock],
@@ -20,15 +35,17 @@ def build_atomic_scene_payload(
     camera_health: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble one atomic scene snapshot combining Gemini's contract fields & Astra's 6-DOF bitmask."""
-    yaw_sym = cfg.block.yaw_symmetry_deg
     z_ok_dwell = epoch.dwell is None or epoch.dwell.stationary
 
     tracks_out = []
     for tr in tracks:
         f = tr.fit
+        length, width, height, dims_source = track_dimensions(f, cfg.block)
+        yaw_ambiguous = bool(cfg.block.is_square or (dims_source == "measured" and length / width < 1.15))
+        yaw_sym = 90 if yaw_ambiguous else cfg.block.yaw_symmetry_deg
         z_valid = bool(tr.state in ("MEASURED", "DISPLACED") and np.isfinite(f.z_center_m) and z_ok_dwell)
         xy_valid = bool(tr.state in ("MEASURED", "DISPLACED") and np.isfinite(f.xy_m[0]) and np.isfinite(f.xy_m[1]))
-        yaw_valid = bool(xy_valid and not cfg.block.is_square and np.isfinite(f.yaw_rad))
+        yaw_valid = bool(xy_valid and not yaw_ambiguous and np.isfinite(f.yaw_rad))
         tracks_out.append({
             "block_id": tr.block_name,
             "track_id": tr.track_id,
@@ -39,9 +56,13 @@ def build_atomic_scene_payload(
             "z_top_table_rel_m": round(f.z_top_m, 5),
             "pose_base_m": None,  # Explicitly None unless base transform is separately qualified
             "yaw_rad": round(float(f.yaw_rad), 5),
-            "yaw_deg_mod": round(float(f.yaw_deg_mod), 2),
+            "yaw_deg_mod": round(float(np.degrees(f.yaw_rad)) % yaw_sym, 2),
             "yaw_symmetry_deg": yaw_sym,
+            "yaw_ambiguous": yaw_ambiguous,
             "dims_mm": list(f.dims_mm),
+            "height_mm": round(height * 1000.0, 1),
+            "height_source": "configured_prior",
+            "dims_source": dims_source,
             "validity_mask": {
                 "x": xy_valid,
                 "y": xy_valid,

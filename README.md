@@ -8,6 +8,16 @@ WP3 estimates and tracks tabletop block poses for intent-aware shared manipulati
 
 The top faces of these synthetic 75 × 25 × 15 mm blocks sit at the same height. Visible RGB seams and block ends give additional evidence for the split.
 
+## Latest WP3 integration build (4 December)
+
+The [`lab-4dec-p0` branch](https://github.com/erfrifrung/engr7001-perception/tree/lab-4dec-p0) adds the reviewed WP3 changes to the V4 code on `main`. Pair it with the [matching digital twin build](https://github.com/erfrifrung/engr7001-digital-twin/tree/lab-4dec-p0). The ROS package still lives under `versions/v3`.
+
+WP3 aligns colour and depth within each camera, transforms them into `jenga_table`, and uses height, shape, RGB boundaries and corroborating views to estimate and track blocks. The 70 ms cross-camera window limits when a second view can corroborate a pose. The live node publishes each tick as a snapshot on `/wp3_live/scene_observation`, including track state, calibration epoch, observation time, footprint provenance and yaw validity.
+
+The default `--advisory-mode off` skips optional stitching, learned detection and boundary workers. `--advisory-mode throttled` limits background work and `--advisory-mode on` enables the configured workers. Tiled fits use the prop's configured footprint and publish it as a prior. The selected prop profile supplies thickness. Centre Z is the fitted top Z minus half the thickness, including on a stack.
+
+Physical validation of the 3 mm XY, 2 mm Z, 2° yaw and 150 ms twin-receipt targets is pending.
+
 ## WP3 perception at V3.2 (`v3.2-candidate-2`)
 
 WP3 uses a wrist-mounted RealSense and two fixed RealSense cameras to estimate block poses for a Jenga-style manipulation task in ROS 2 Jazzy. The perception node publishes block poses and a scene snapshot. The WP2 bridge updates the MoveIt planning scene from those observations.

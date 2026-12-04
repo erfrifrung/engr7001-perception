@@ -93,6 +93,7 @@ class BlockFit:
     points_xyz: np.ndarray = field(repr=False)
     cell_mask: np.ndarray | None = field(default=None, repr=False)
     covariance_xy_m2: np.ndarray | None = None
+    footprint_measured: bool = True
 
 
 @dataclass

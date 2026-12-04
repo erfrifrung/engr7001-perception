@@ -94,6 +94,17 @@ def _register_board():
     return rb
 
 
+def test_orientation_seed_reads_both_saved_formats():
+    read_seed = _register_board().orientation_seed
+    matrix = np.eye(4).tolist()
+    for reference in ({"diagnostics": {"wrist": {"board_top_from_optical": matrix}}},
+                      {"diagnostics": {}, "poses": {"wrist": {"board_from_optical": matrix}}}):
+        np.testing.assert_array_equal(read_seed(reference, "wrist"), matrix)
+        assert read_seed(reference, "third") is None
+    with pytest.raises(ValueError, match="invalid orientation seed"):
+        read_seed({"diagnostics": {"wrist": {"board_from_optical": np.zeros((4, 4)).tolist()}}}, "wrist")
+
+
 def _board_fit(seed_turn_deg, rng):
     fit_board_camera_single_frame = _register_board().fit_board_camera_single_frame
     k = np.array([[615.0, 0, 320.0], [0, 615.0, 240.0], [0, 0, 1.0]])
