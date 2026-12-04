@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import array
 import gc
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -48,9 +49,10 @@ from wp3_live import (  # noqa: E402
     load_runtime_config,
     run_perception_epoch,
 )
-from wp3_live.contract import build_atomic_scene_payload  # noqa: E402
+from wp3_live.advisory import SubmitThrottle
+from wp3_live.contract import build_atomic_scene_payload, track_dimensions  # noqa: E402
 from wp3_live.dwell_gate import WristDwellGate  # noqa: E402
-from wp3_live.calib_check import CalibrationMonitor, transform_delta  # noqa: E402
+from wp3_live.calib_check import CalibrationMonitor, TablePlaneCheck, transform_delta  # noqa: E402
 from wp3_live.fusion_tracker import StreamWatchdog, tracker_from_config  # noqa: E402
 from wp3_live.geometry_cache import CameraModelCache, StaticTFCache  # noqa: E402
 from wp3_live.gpu_boundary_generator import AsyncBoundaryWorker, GPUBoundaryGenerator  # noqa: E402
@@ -110,11 +112,16 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("enable_gpu_stitcher", False)
         self.declare_parameter("stitcher_mode", "splats")
         self.declare_parameter("stitcher_stride", 2)
+        # P0 v2: a 414 ms stitch throttled to 5 Hz is still ~100% duty, and a 785 ms YOLOE pass at 0.5 Hz is ~39%, both
+        # in the same process (GIL) and on the same GPU as the 15 Hz tick. Real-time default: advisory work OFF.
+        self.declare_parameter("advisory_mode", "off")          # off | throttled | on
+        self.declare_parameter("stitch_min_period_s", 2.0)      # used in "throttled": stitcher <= 0.5 Hz
+        self.declare_parameter("semantic_min_period_s", -1.0)   # used in "throttled": <0 = learned detector off
         self.declare_parameter("enable_gpu_detector", False)
         self.declare_parameter("detector_weights_path", "")
         self.declare_parameter("visual_prompts_path", "")
         self.declare_parameter("semantic_prompts", "")
-        self.declare_parameter("semantic_min_period_s", 0.15)
+        self.declare_parameter("cross_view_max_skew_s", 0.070)
         # Z-buffered 2D->3D mask fusion tolerance (mm); <= 0 disables the occlusion test.
         self.declare_parameter("semantic_zbuffer_tol_mm", 12.0)
         self.declare_parameter("enable_gpu_boundaries", False)
@@ -135,6 +142,7 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("static_tf_refresh_s", 1.0)
         # V3.2: per-camera table-plane check against the calibration; a camera in "mismatch" is not fused.
         self.declare_parameter("calibration_check", True)
+        self.declare_parameter("plane_max_offset_mm", 15.0)
         # V3.2: optional tracker runtime switches ("" = keep JSON/dataclass default) & event-driven wakeup
         self.declare_parameter("tracker_merge_overlapping", "")
         self.declare_parameter("retire_on_observed_free", "")
@@ -154,7 +162,21 @@ class WP3LivePerceptionNode(Node):
         self.pub_overlay_flag = bool(self.get_parameter("publish_overlay").value)
         save_dir_str = str(self.get_parameter("save_dir").value)
         rate_hz = max(1.0, float(self.get_parameter("rate_hz").value))
-        use_gpu_worker = bool(self.get_parameter("enable_gpu_mask_worker").value)
+        mode = str(self.get_parameter("advisory_mode").value).strip().lower()
+        if mode not in ("off", "throttled", "on"):
+            raise ValueError(f"invalid advisory_mode: {mode!r}")
+        stitch_period = float(self.get_parameter("stitch_min_period_s").value) if mode == "throttled" else 0.0
+        semantic_period = float(self.get_parameter("semantic_min_period_s").value) if mode == "throttled" else 0.0
+        cross_view_max_skew_s = float(self.get_parameter("cross_view_max_skew_s").value)
+        if not np.isfinite(cross_view_max_skew_s) or cross_view_max_skew_s <= 0:
+            raise ValueError("cross_view_max_skew_s must be positive and finite")
+        if not np.isfinite(stitch_period) or not np.isfinite(semantic_period):
+            raise ValueError("advisory periods must be finite")
+        use_gpu_worker = mode != "off" and bool(self.get_parameter("enable_gpu_mask_worker").value)
+        enable_stitch = mode != "off" and stitch_period >= 0 and bool(self.get_parameter("enable_gpu_stitcher").value)
+        enable_detector = mode != "off" and semantic_period >= 0 and bool(self.get_parameter("enable_gpu_detector").value)
+        enable_boundary = mode != "off" and semantic_period >= 0 and bool(self.get_parameter("enable_gpu_boundaries").value)
+        self.get_logger().info(f"advisory_mode={mode}; cross_view_max_skew_s={cross_view_max_skew_s}")
         sam2_weights = str(self.get_parameter("sam2_weights_path").value)
         use_temporal_skip = bool(self.get_parameter("enable_temporal_skip").value)
 
@@ -190,8 +212,14 @@ class WP3LivePerceptionNode(Node):
         _opt_bool("tracker_merge_overlapping", "tracker_merge_overlapping")
         _opt_bool("retire_on_observed_free", "retire_on_observed_free")
         self.event_driven_wakeup = bool(self.get_parameter("event_driven_wakeup").value)
-        self.calib_monitor = CalibrationMonitor()
+        plane_max_offset = float(self.get_parameter("plane_max_offset_mm").value)
+        if not np.isfinite(plane_max_offset) or plane_max_offset <= 0:
+            raise ValueError("plane_max_offset_mm must be positive and finite")
+        self.calib_monitor = CalibrationMonitor(plane=TablePlaneCheck(
+            max_offset_mm=plane_max_offset, warn_offset_mm=min(6.0, plane_max_offset),
+        ))
         self.cfg = load_runtime_config(cfg_path, overrides=overrides)
+        self.cfg.thresholds = replace(self.cfg.thresholds, max_cross_view_skew_s=cross_view_max_skew_s)
         self._calib_base = self.cfg.calib_epoch
         self._calib_rev = 0
         self.code_hash = _package_code_hash()
@@ -203,9 +231,7 @@ class WP3LivePerceptionNode(Node):
         self._stitcher_mode = str(self.get_parameter("stitcher_mode").value) or "splats"
         self._gpu_report = {"mode": "off", "active": "none", "reason": "V4 pipeline disabled"}
         use_gpu_flag = False
-        any_v4 = any(bool(self.get_parameter(p).value)
-                     for p in ("enable_gpu_stitcher", "enable_gpu_detector", "enable_gpu_boundaries"))
-        if any_v4:
+        if enable_stitch or enable_detector or enable_boundary:
             self._gpu_report = select_gpu_backend(str(self.get_parameter("gpu_mode").value))
             if not self._gpu_report.get("ok"):
                 msg = f"--gpu {self._gpu_report.get('mode')} requested but unavailable: {self._gpu_report.get('reason')}"
@@ -216,23 +242,22 @@ class WP3LivePerceptionNode(Node):
                 f"V4 backend: {self._gpu_report.get('active')} (mode {self._gpu_report.get('mode')}"
                 f"{', FALLBACK: ' + self._gpu_report.get('reason', '') if self._gpu_report.get('fallback') else ''})")
         self._stitch_seq = 0
-        if bool(self.get_parameter("enable_gpu_stitcher").value):
+        if enable_stitch:
             self._env_stitcher = AsyncStitchWorker(MultiViewEnvironmentStitcher(
                 use_gpu=use_gpu_flag,
                 stride=int(self.get_parameter("stitcher_stride").value),
             ))
-        if bool(self.get_parameter("enable_gpu_detector").value):
+        if enable_detector:
             det_w = str(self.get_parameter("detector_weights_path").value) or None
             vp_path = str(self.get_parameter("visual_prompts_path").value) or None
             sem_prompts = str(self.get_parameter("semantic_prompts").value) or None
-            sem_period = float(self.get_parameter("semantic_min_period_s").value)
             zb_mm = float(self.get_parameter("semantic_zbuffer_tol_mm").value)
             det_obj = GPUObjectDetector(
                 weights_path=det_w,
                 use_gpu=use_gpu_flag,
                 prompts=sem_prompts,
                 visual_prompts_path=vp_path,
-                semantic_min_period_s=sem_period,
+                semantic_min_period_s=semantic_period,
                 zbuffer_tol_m=(zb_mm / 1000.0) if zb_mm > 0.0 else None,
             )
             self.get_logger().info(
@@ -241,7 +266,7 @@ class WP3LivePerceptionNode(Node):
                 f"reason={det_obj.learned.get('reason') or 'ok'}"
             )
             self._detector_worker = AsyncDetectorWorker(det_obj)
-        if bool(self.get_parameter("enable_gpu_boundaries").value):
+        if enable_boundary:
             self._boundary_worker = AsyncBoundaryWorker(
                 GPUBoundaryGenerator(use_gpu=use_gpu_flag)
             )
@@ -331,6 +356,12 @@ class WP3LivePerceptionNode(Node):
         self.pub_gpu_dets = self.create_publisher(String, "/wp3_live/gpu_detections", 5)
         self.pub_boundaries = self.create_publisher(String, "/wp3_live/object_boundaries", 5)
 
+        if enable_stitch and stitch_period > 0:
+            self._env_stitcher = SubmitThrottle(self._env_stitcher, stitch_period)
+        if enable_detector and semantic_period > 0:
+            self._detector_worker = SubmitThrottle(self._detector_worker, semantic_period)
+        if enable_boundary and semantic_period > 0:
+            self._boundary_worker = SubmitThrottle(self._boundary_worker, semantic_period)
         self.create_timer(1.0 / rate_hz, self._tick, callback_group=self._tick_cb_group)
         if self.event_driven_wakeup:
             self._pair_gc = self.create_guard_condition(self._tick, callback_group=self._tick_cb_group)
@@ -811,9 +842,8 @@ class WP3LivePerceptionNode(Node):
             d.bbox.center.position.z = float(tr.fit.z_center_m)
             d.bbox.center.orientation.z = float(np.sin(tr.fit.yaw_rad / 2.0))
             d.bbox.center.orientation.w = float(np.cos(tr.fit.yaw_rad / 2.0))
-            d.bbox.size.x = float(self.cfg.block.major_m)
-            d.bbox.size.y = float(self.cfg.block.minor_m)
-            d.bbox.size.z = float(self.cfg.block.height_m)
+            length, width, height, _ = track_dimensions(tr.fit, self.cfg.block)
+            d.bbox.size.x, d.bbox.size.y, d.bbox.size.z = length, width, height
             hyp = ObjectHypothesisWithPose()
             hyp.hypothesis.class_id = f"jenga_block:{tr.source}"
             hyp.hypothesis.score = 1.0 if tr.confirmed else 0.5
@@ -840,7 +870,8 @@ class WP3LivePerceptionNode(Node):
             m.pose.position.z = float(tr.fit.z_center_m)
             m.pose.orientation.z = float(np.sin(tr.fit.yaw_rad / 2.0))
             m.pose.orientation.w = float(np.cos(tr.fit.yaw_rad / 2.0))
-            m.scale.x, m.scale.y, m.scale.z = self.cfg.block.major_m, self.cfg.block.minor_m, self.cfg.block.height_m
+            length, width, height, _ = track_dimensions(tr.fit, self.cfg.block)
+            m.scale.x, m.scale.y, m.scale.z = length, width, height
             r, g, b, a = cols.get(tr.state, (0.5, 0.5, 0.5, 0.5))
             m.color.r, m.color.g, m.color.b, m.color.a = r, g, b, a
             arr.markers.append(m)
@@ -859,8 +890,8 @@ class WP3LivePerceptionNode(Node):
             am.pose.position.x, am.pose.position.y = float(amb.xy_m[0]), float(amb.xy_m[1])
             am.pose.position.z = float(amb.top_z_m - self.cfg.block.height_m / 2.0)
             am.pose.orientation.w = 1.0
-            am.scale.x = max(0.03, (amb.span_mm[0] or 75.0) / 1000.0)
-            am.scale.y = max(0.03, (amb.span_mm[1] or 50.0) / 1000.0)
+            am.scale.x = max(0.03, amb.span_mm[0] / 1000.0 if amb.span_mm[0] else self.cfg.block.major_m)
+            am.scale.y = max(0.03, amb.span_mm[1] / 1000.0 if amb.span_mm[1] else self.cfg.block.minor_m)
             am.scale.z = self.cfg.block.height_m + 0.004
             am.color.r, am.color.g, am.color.b, am.color.a = 1.0, 0.85, 0.0, 0.45
             arr.markers.append(am)
