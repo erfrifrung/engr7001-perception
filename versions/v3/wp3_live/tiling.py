@@ -813,7 +813,7 @@ def refine_group(placements: list[Placement], pts_band: np.ndarray, hard_xy: np.
             yaw_rad=float(yaw_f), yaw_deg_mod=float(np.degrees(yaw_f) % block.yaw_symmetry_deg),
             dims_mm=(round(L * 1000, 1), round(W * 1000, 1)),
             fill=float(len(pts_in)) / max(1.0, L * W / 4e-6), size_err=0.0, n_points=int(len(pts_in)),
-            points_xyz=pts_in, covariance_xy_m2=None,
+            points_xyz=pts_in, covariance_xy_m2=None, footprint_measured=False,
         )
         obs = 1.0
         if occ_xy is not None and len(occ_xy):

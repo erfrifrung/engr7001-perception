@@ -29,6 +29,29 @@ def stamp(msg):
     return msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
 
 
+def orientation_seed(reference, role):
+    if not isinstance(reference, dict):
+        raise ValueError("Expected a board reference object")
+    seeds = reference.get("diagnostics") or reference.get("poses", {})
+    if not isinstance(seeds, dict):
+        raise ValueError("Expected per-camera orientation seeds")
+    if role not in seeds:
+        return None
+    entry = seeds[role]
+    if not isinstance(entry, dict):
+        raise ValueError(f"{role}: invalid orientation seed")
+    try:
+        seed = np.asarray(entry.get("board_top_from_optical", entry.get("board_from_optical")), dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{role}: invalid orientation seed") from exc
+    if (seed.shape != (4, 4) or not np.isfinite(seed).all()
+            or not np.allclose(seed[3], [0, 0, 0, 1])
+            or not np.allclose(seed[:3, :3].T @ seed[:3, :3], np.eye(3), atol=1e-4)
+            or not np.isclose(np.linalg.det(seed[:3, :3]), 1.0, atol=1e-4)):
+        raise ValueError(f"{role}: invalid orientation seed")
+    return seed
+
+
 def projection(points, camera_from_board, k, d):
     rvec = cv2.Rodrigues(camera_from_board[:3, :3])[0]
     return cv2.projectPoints(points, rvec, camera_from_board[:3, 3], k, d)[0].reshape(-1, 2)
@@ -171,7 +194,6 @@ def main():
     out, roles = args.out, args.roles
     out.mkdir(parents=True, exist_ok=False)
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
-    seeds = reference.get("diagnostics", reference.get("poses", {}))
     grid = UNIT_GRID * (args.pitch_mm * .001)
     cv2.setNumThreads(1)
     rclpy.init()
@@ -226,7 +248,7 @@ def main():
                 if not optical or any(rgb.shape[:2] != (camera.height, camera.width) for rgb, _ in samples[role]):
                     raise RuntimeError("CameraInfo frame or image size does not match RGB-D")
                 tr = buffer.lookup_transform(optical, link, Time()).transform
-                seed = np.asarray(seeds[role].get("board_top_from_optical", seeds[role]["board_from_optical"])) if role in seeds else None
+                seed = orientation_seed(reference, role)
                 diagnostic, board_from_link = fit(
                     role, samples[role], model, seed, matrix(tr), out, grid, role in args.flip,
                     board_thickness_m=board_thickness_m,
