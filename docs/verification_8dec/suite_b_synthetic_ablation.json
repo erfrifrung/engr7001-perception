@@ -1,0 +1,307 @@
+{
+  "suite": "Suite B \u2014 Synthetic Multi-Camera Accuracy, Noise, Stacking & 1v2v3-Cam Ablation",
+  "total_rgbd_trials": 270,
+  "elapsed_s": 155.45,
+  "angle_sweep": {
+    "printed_jenga": {
+      "trials": 40,
+      "exact_detect_rate_pct": 100.0,
+      "xy_mm": {
+        "n": 40,
+        "p50": 0.079,
+        "p95": 0.11,
+        "max": 0.117
+      },
+      "z_mm": {
+        "n": 40,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "yaw_deg": {
+        "n": 40,
+        "p50": 0.025,
+        "p95": 0.094,
+        "max": 0.11
+      },
+      "runtime_ms": {
+        "n": 40,
+        "p50": 25.317,
+        "p95": 42.654,
+        "max": 61.526
+      }
+    },
+    "wooden_cube_45": {
+      "trials": 40,
+      "exact_detect_rate_pct": 100.0,
+      "xy_mm": {
+        "n": 40,
+        "p50": 0.051,
+        "p95": 0.435,
+        "max": 0.435
+      },
+      "z_mm": {
+        "n": 40,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "yaw_deg": {
+        "n": 40,
+        "p50": 0.014,
+        "p95": 0.069,
+        "max": 0.149
+      },
+      "runtime_ms": {
+        "n": 40,
+        "p50": 31.232,
+        "p95": 51.24,
+        "max": 60.583
+      }
+    }
+  },
+  "noise_sweep": {
+    "printed_jenga": {
+      "0.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.108,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.052
+      },
+      "0.5mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.126,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.054
+      },
+      "1.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.139,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.073
+      },
+      "2.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.135,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.072
+      },
+      "3.5mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 1.138,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 1.824
+      },
+      "5.0mm": {
+        "detect_pct": 0.0,
+        "xy_p95_mm": null,
+        "z_p95_mm": null,
+        "yaw_p95_deg": null
+      }
+    },
+    "wooden_cube_45": {
+      "0.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.019,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.004
+      },
+      "0.5mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.039,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.071
+      },
+      "1.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.044,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.072
+      },
+      "2.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.048,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.166
+      },
+      "3.5mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.063,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.128
+      },
+      "5.0mm": {
+        "detect_pct": 100.0,
+        "xy_p95_mm": 0.108,
+        "z_p95_mm": 0.0,
+        "yaw_p95_deg": 0.426
+      }
+    }
+  },
+  "layouts": {
+    "printed_jenga": {
+      "empty_false_positives": 0,
+      "separated_3_recall_pct": 100.0,
+      "separated_3_xy_p95_mm": 1.109,
+      "flush_no_seam_hallucinations": 0,
+      "flush_no_seam_honest_or_exact_of_5": 5,
+      "stack_2layer_z_top_err_mm": {
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "stack_2layer_within_2p5mm_of_5": 5,
+      "stack_3layer_z_top_err_mm": {
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "stack_3layer_within_2p5mm_of_5": 5
+    },
+    "wooden_cube_45": {
+      "empty_false_positives": 0,
+      "separated_3_recall_pct": 100.0,
+      "separated_3_xy_p95_mm": 1.113,
+      "flush_no_seam_hallucinations": 0,
+      "flush_no_seam_honest_or_exact_of_5": 5,
+      "stack_2layer_z_top_err_mm": {
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "stack_2layer_within_2p5mm_of_5": 5,
+      "stack_3layer_z_top_err_mm": {
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "stack_3layer_within_2p5mm_of_5": 5
+    }
+  },
+  "ablation_1v2v3cam": {
+    "wrist_only": {
+      "trials": 20,
+      "recall_pct": 100.0,
+      "precision_pct": 100.0,
+      "xy_mm": {
+        "n": 40,
+        "p50": 0.175,
+        "p95": 1.072,
+        "max": 1.109
+      },
+      "z_mm": {
+        "n": 40,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "yaw_deg": {
+        "n": 40,
+        "p50": 0.01,
+        "p95": 0.068,
+        "max": 0.156
+      },
+      "cross_view_disagree_p95_mm": 0.0,
+      "runtime_ms": {
+        "n": 20,
+        "p50": 71.566,
+        "p95": 122.974,
+        "max": 128.963
+      }
+    },
+    "side_only": {
+      "trials": 20,
+      "recall_pct": 90.0,
+      "precision_pct": 100.0,
+      "xy_mm": {
+        "n": 36,
+        "p50": 2.088,
+        "p95": 2.489,
+        "max": 2.651
+      },
+      "z_mm": {
+        "n": 36,
+        "p50": 0.201,
+        "p95": 0.262,
+        "max": 0.263
+      },
+      "yaw_deg": {
+        "n": 36,
+        "p50": 0.231,
+        "p95": 0.913,
+        "max": 2.056
+      },
+      "cross_view_disagree_p95_mm": 0.0,
+      "runtime_ms": {
+        "n": 20,
+        "p50": 124.044,
+        "p95": 582.168,
+        "max": 721.311
+      }
+    },
+    "dual_view": {
+      "trials": 20,
+      "recall_pct": 100.0,
+      "precision_pct": 100.0,
+      "xy_mm": {
+        "n": 40,
+        "p50": 0.175,
+        "p95": 1.072,
+        "max": 1.109
+      },
+      "z_mm": {
+        "n": 40,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "yaw_deg": {
+        "n": 40,
+        "p50": 0.01,
+        "p95": 0.068,
+        "max": 0.156
+      },
+      "cross_view_disagree_p95_mm": 1.002,
+      "runtime_ms": {
+        "n": 20,
+        "p50": 89.516,
+        "p95": 209.329,
+        "max": 274.763
+      }
+    },
+    "tri_view": {
+      "trials": 20,
+      "recall_pct": 100.0,
+      "precision_pct": 100.0,
+      "xy_mm": {
+        "n": 40,
+        "p50": 0.175,
+        "p95": 1.072,
+        "max": 1.109
+      },
+      "z_mm": {
+        "n": 40,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "yaw_deg": {
+        "n": 40,
+        "p50": 0.01,
+        "p95": 0.068,
+        "max": 0.156
+      },
+      "cross_view_disagree_p95_mm": 1.052,
+      "runtime_ms": {
+        "n": 20,
+        "p50": 100.034,
+        "p95": 208.576,
+        "max": 264.494
+      }
+    }
+  }
+}

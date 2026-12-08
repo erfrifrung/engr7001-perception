@@ -1,0 +1,124 @@
+{
+  "suite": "Suite C (Multi-Process ROS 2 Jazzy) \u2014 Four-Case Gate, 10.5s Occlusion/Removal, Recalibration, Faults & Soak",
+  "ros_domain_id": 88,
+  "all_pass": false,
+  "total_elapsed_s": 55.7,
+  "trace_rows": 225,
+  "part1_four_case_next_step_4": {
+    "case1_fresh": {
+      "expected": "MEASURED, commit_eligible=True, pose_age<=150ms, WP5 allow=True",
+      "observed": {
+        "allow_commit": true,
+        "reason": "ok",
+        "eligible_ids": [
+          1
+        ],
+        "track_states": {
+          "1": "MEASURED"
+        },
+        "pose_age_ms": 123.57,
+        "ambiguous_n": 0
+      },
+      "bridge_keys": [
+        "wp3_blocks_1"
+      ],
+      "pass": true
+    },
+    "case2_stale_gt_150ms": {
+      "expected": "bridge sees >150ms age, rejects scene update (timestamps frozen), keeps obstacle, WP5 allow=False",
+      "observed": {
+        "allow_commit": false,
+        "reason": "stale_pose_rejected",
+        "eligible_ids": [
+          1
+        ],
+        "track_states": {
+          "1": "MEASURED"
+        },
+        "pose_age_ms": 380.77,
+        "ambiguous_n": 0
+      },
+      "stale_receipt_count": 10,
+      "bridge_froze_on_stale": true,
+      "bridge_keys": [
+        "wp3_blocks_1"
+      ],
+      "pass": true
+    },
+    "case3_occluded": {
+      "expected": "track held as OCCLUDED/STALE (not retired), WP5 allow=False, obstacle kept",
+      "observed": {
+        "allow_commit": false,
+        "reason": "ambiguous_cluster_present",
+        "eligible_ids": [],
+        "track_states": {
+          "1": "STALE"
+        },
+        "pose_age_ms": 143.04,
+        "ambiguous_n": 1
+      },
+      "b1_state": "STALE",
+      "bridge_keys": [
+        "wp3_blocks_1"
+      ],
+      "pass": true
+    },
+    "case4_fresh_again": {
+      "expected": "same track_id MEASURED again, pose_age<=150ms, WP5 allow=True",
+      "observed": {
+        "allow_commit": true,
+        "reason": "ok",
+        "eligible_ids": [
+          1
+        ],
+        "track_states": {
+          "1": "MEASURED"
+        },
+        "pose_age_ms": 144.72,
+        "ambiguous_n": 0
+      },
+      "same_track_id": true,
+      "pass": true
+    }
+  },
+  "part2_lifecycle_next_step_7": {
+    "build_measured_counts": {
+      "after_2blk": 2,
+      "after_3blk": 3
+    },
+    "b2_track_id": 2,
+    "after_10p5s_occlusion": {
+      "present": true,
+      "state": "STALE",
+      "commit_eligible": false,
+      "pass_tr7_held_10s": true
+    },
+    "after_physical_removal": {
+      "b2_retired": true,
+      "remaining_measured_count": 2,
+      "pass_clean_removal": true
+    },
+    "live_tf_recalibration_tr11": {
+      "calib_epoch_before": "suite_c_cal_v1",
+      "calib_epoch_after": "unverified_update_after_s01#r1",
+      "epoch_bumped": true
+    }
+  },
+  "part3_faults_and_soak": {
+    "duration_s": 12.0,
+    "published_scenes": 57,
+    "publish_hz": 4.75,
+    "pose_age_ms": {
+      "n": 57,
+      "p50": 199.66,
+      "p95": 627.2,
+      "max": 1139.89
+    },
+    "steady_unique_track_id_sets": 1,
+    "fallback_on_side_drop": "wrist_only",
+    "rss_start_mb": 352.2,
+    "rss_end_mb": 352.2,
+    "rss_delta_mb": 0.0,
+    "pass": false
+  }
+}

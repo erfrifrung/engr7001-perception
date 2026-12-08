@@ -175,6 +175,38 @@ def fit_cuboid_top(
         if not any(abs((y - y0 + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3 for y0 in candidates):
             candidates.append(float(y))
 
+    min_area = bool(getattr(block, "yaw_min_area", False))
+    if min_area:
+        def _area(y: float) -> float:
+            cy, sy = np.float32(np.cos(y)), np.float32(np.sin(y))
+            l2 = centered_f32 @ np.array([[cy, -sy], [sy, cy]], dtype=np.float32)
+            # 1..99% avoids the ~2-5.5 deg spurious off-axis minimum of 4..96% quantiles while rejecting gross outliers.
+            a, b = fast_percentiles_2col(l2, 1.0, 99.0)
+            sp = b - a
+            return float(sp[0]) * float(sp[1])
+
+        if block.is_square:
+            # Square props have degenerate 2nd-moment PCA: combine closed-form 4th-moment phasor
+            # (noise-robust bulk estimator) and 98.5%-trimmed minAreaRect (O(1/N) boundary estimator),
+            # then let 1..99% robust area select the tighter fit.
+            r2 = centered[:, 0] * centered[:, 0] + centered[:, 1] * centered[:, 1]
+            sq_cands: list[float] = []
+            keep = r2 <= float(np.percentile(r2, 99.0))
+            if int(np.count_nonzero(keep)) >= 12:
+                z = centered[keep, 0] + 1j * centered[keep, 1]
+                m4 = complex(np.mean(z ** 4))
+                if abs(m4) > 1e-18:
+                    sq_cands.append(float(0.25 * np.arctan2(-m4.imag, -m4.real)))
+            keep_mar = r2 <= float(np.percentile(r2, 98.5))
+            if int(np.count_nonzero(keep_mar)) >= 12:
+                rect = cv2.minAreaRect(centered[keep_mar].astype(np.float32))
+                sq_cands.append(float(np.radians(rect[2])))
+            for ys in sq_cands:
+                if not any(abs((ys - y0 + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3 for y0 in candidates):
+                    candidates.append(ys)
+        area_of = {float(y): _area(y) for y in candidates}
+        a_min = min(area_of.values())
+
     best = None
     best_diag: dict[str, Any] | None = None
     inv_cell = np.float32(1.0 / fill_cell_m)
@@ -221,8 +253,14 @@ def fit_cuboid_top(
         ok_size = bool(np.all(err <= block.size_tol))
         if ok_size and fill >= block.min_fill:
             cen_xy = mean_xy + rot.astype(np.float64) @ ((lo + hi).astype(np.float64) * 0.5)
-            if best is None or size_err < best[0]:
-                best = (size_err, cen_xy, yaw_use, diag, fill)
+            if min_area:
+                is_row = abs((yaw - row_yaw_rad + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3
+                key = a_min if (is_row and area_of[float(yaw)] <= a_min * 1.003) else area_of[float(yaw)]
+                key = key - (1e-12 if is_row else 0.0)
+            else:
+                key = size_err
+            if best is None or key < best[0]:
+                best = (key, cen_xy, yaw_use, diag, fill)
 
     if best is None:
         assert best_diag is not None
@@ -233,7 +271,8 @@ def fit_cuboid_top(
         )
         return None, best_diag
 
-    size_err, cen_xy, yaw_use, diag, fill = best
+    _, cen_xy, yaw_use, diag, fill = best
+    size_err = float(diag["size_err"])
     yaw_out = fold_yaw_rad(yaw_use, row_yaw_rad, block.is_square)
     yaw_deg = float(np.degrees(yaw_out) % block.yaw_symmetry_deg)
     z_top = fast_median_1d(points_xyz[:, 2])

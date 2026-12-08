@@ -21,6 +21,8 @@ class BlockSpec:
     min_fill: float = 0.58
     square_symmetry: bool = False
     layers: int = 18
+    # V3.3 (F5 fix): pick fitted yaw by smallest robust 4-96% footprint instead of nominal size error.
+    yaw_min_area: bool = True
 
     @property
     def major_m(self) -> float:

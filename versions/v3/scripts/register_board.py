@@ -12,7 +12,7 @@ from cv_bridge import CvBridge
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, Image, JointState
 from tf2_ros import Buffer, TransformException, TransformListener
 
 
@@ -203,6 +203,8 @@ def main():
     messages = {role: {} for role in roles}
     info = {}
     samples = {role: [] for role in roles}
+    latest_joints: list[float] | None = None
+    latest_joints_stamp_ns: int | None = None
     last = {role: 0 for role in roles}
     bridge = CvBridge()
 
@@ -230,6 +232,14 @@ def main():
                                          qos_profile_sensor_data)
             node.create_subscription(CameraInfo, f"{ns}/color/camera_info",
                                      lambda msg, r=role: info.update({r: msg}), qos_profile_sensor_data)
+        def _on_js(msg):
+            nonlocal latest_joints, latest_joints_stamp_ns
+            pos = dict(zip(msg.name, msg.position))
+            names = [f"joint{i}" for i in range(1, 7)]
+            if all(n in pos for n in names):
+                latest_joints = [float(pos[n]) for n in names]
+                latest_joints_stamp_ns = int(msg.header.stamp.sec) * 1_000_000_000 + int(msg.header.stamp.nanosec)
+        node.create_subscription(JointState, "/joint_states", _on_js, 10)
 
         deadline = time.monotonic() + 22
         while time.monotonic() < deadline and (len(info) < len(roles) or min(map(len, samples.values())) < 7):
@@ -265,6 +275,10 @@ def main():
             and (item.get("seed_rotation_deg") is None or item["seed_rotation_deg"] < SEED_MAX_ROTATION_DEG)
             for item in result["diagnostics"].values()
         )
+        if latest_joints is not None:
+            result["joint_names"] = [f"joint{i}" for i in range(1, 7)]
+            result["joint_positions"] = latest_joints
+            result["joint_stamp_ns"] = latest_joints_stamp_ns
         result["passed_stationary_smoke_gate"] = qualified
         (out / "current_board_tf.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result["diagnostics"], indent=2), flush=True)
