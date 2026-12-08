@@ -119,6 +119,92 @@ class EpochResult:
     free_space: FreeSpaceMap | None = None   # V3.2: observed heightmap, the tracker's only evidence for "removed"
 
 
+
+
+def compute_cross_view_disagreement(
+    poses: list[BlockFit],
+    views: dict[str, SideViewData | None],
+    block: BlockSpec,
+    *,
+    warn_mm: float = 15.0,
+) -> dict[str, Any]:
+    """TR-10 diagnostic: reprojection depth disagreement (mm) of primary blocks in corroborating views.
+
+    TablePlaneCheck catches pitch/roll/Z drift, but an in-plane camera pan or slide parallel to the
+    table leaves the plane invariant. Projecting a 5x5 grid on each primary block's top face into each
+    corroborating view's depth map measures |z_obs - z_exp| in <0.05 ms and flags shifted cameras
+    (> warn_mm) without altering pose authority.
+    """
+    per_view: dict[str, Any] = {}
+    suspect: list[str] = []
+    max_mm = 0.0
+    if not poses:
+        return {"status": "no_poses", "max_mm": None, "warn_mm": float(warn_mm), "suspect_cameras": [], "views": {}}
+    us = np.linspace(-0.35 * float(block.major_m), 0.35 * float(block.major_m), 5, dtype=np.float64)
+    vs = np.linspace(-0.35 * float(block.minor_m), 0.35 * float(block.minor_m), 5, dtype=np.float64)
+    uu, vv = np.meshgrid(us, vs)
+    local_u = uu.ravel()
+    local_v = vv.ravel()
+
+    for role, sv in views.items():
+        if sv is None or getattr(sv, "T_table_cam", None) is None or getattr(sv, "depth_m", None) is None:
+            continue
+        depth_m = sv.depth_m
+        h_img, w_img = depth_m.shape[:2]
+        T_cam_tbl = np.linalg.inv(np.asarray(sv.T_table_cam, dtype=np.float64))
+        R_ct = T_cam_tbl[:3, :3]
+        t_ct = T_cam_tbl[:3, 3]
+        K = np.asarray(sv.cam.K, dtype=np.float64).reshape(3, 3)
+        fx, fy, cx, cy = float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
+        block_errs: list[float] = []
+        for f in poses:
+            c = float(np.cos(f.yaw_rad))
+            s = float(np.sin(f.yaw_rad))
+            pts_tbl = np.column_stack((
+                float(f.xy_m[0]) + c * local_u - s * local_v,
+                float(f.xy_m[1]) + s * local_u + c * local_v,
+                np.full(local_u.shape, float(f.z_top_m), dtype=np.float64),
+            ))
+            pts_cam = (pts_tbl @ R_ct.T) + t_ct
+            z_exp = pts_cam[:, 2]
+            in_front = z_exp > 0.08
+            if int(np.count_nonzero(in_front)) < 8:
+                continue
+            px = np.rint(fx * (pts_cam[in_front, 0] / z_exp[in_front]) + cx).astype(np.int32)
+            py = np.rint(fy * (pts_cam[in_front, 1] / z_exp[in_front]) + cy).astype(np.int32)
+            inside = (px >= 0) & (px < w_img) & (py >= 0) & (py < h_img)
+            if int(np.count_nonzero(inside)) < 8:
+                continue
+            z_obs = depth_m[py[inside], px[inside]].astype(np.float64)
+            z_e = z_exp[in_front][inside]
+            valid = np.isfinite(z_obs) & (z_obs > 0.08) & (z_obs < 3.0)
+            if int(np.count_nonzero(valid)) < 8:
+                continue
+            # Ignore foreground occlusion (z_obs << z_e, e.g. robot arm in front of block);
+            # flag background miss or depth disagreement where camera sees through expected block.
+            diffs_mm = np.abs(z_obs[valid] - z_e[valid]) * 1000.0
+            not_arm_occluded = (z_e[valid] - z_obs[valid]) < 0.06
+            if int(np.count_nonzero(not_arm_occluded)) < 8:
+                continue
+            block_errs.append(float(np.median(diffs_mm[not_arm_occluded])))
+        if block_errs:
+            v_med = round(float(np.median(block_errs)), 2)
+            v_max = round(float(max(block_errs)), 2)
+            per_view[role] = {"median_mm": v_med, "max_mm": v_max, "n_blocks": len(block_errs)}
+            if v_max > max_mm:
+                max_mm = v_max
+            if v_max > warn_mm:
+                suspect.append(role)
+    if not per_view:
+        return {"status": "no_corroborating_depth", "max_mm": None, "warn_mm": float(warn_mm), "suspect_cameras": [], "views": {}}
+    return {
+        "status": "suspect" if suspect else "ok",
+        "max_mm": round(max_mm, 2),
+        "warn_mm": float(warn_mm),
+        "suspect_cameras": suspect,
+        "views": per_view,
+    }
+
 def _select_primary_and_side(
     wrist: ViewInput | None,
     side: ViewInput | None,
@@ -983,6 +1069,11 @@ def run_perception_epoch(
 
     poses = [f for f, _ in confident_with_src]
     pose_sources = [s for _, s in confident_with_src]
+    cross_view_diag = compute_cross_view_disagreement(
+        poses,
+        {"tripod": side_data, "third": third_data if third_for_cuts else None},
+        block,
+    )
     ev_log = {
         "crop_frac": round(deproj["crop_frac"], 3),
         "bbox_2d": deproj["bbox_2d"],
@@ -992,6 +1083,7 @@ def run_perception_epoch(
         "plane_sup_pct": plane_sup_pct,
         "split_logs": split_logs,
         "verifier": verifier_stats,
+        "cross_view_disagreement": cross_view_diag,
         **({"third_cut_verdicts": two_side_verifier.third_verdicts} if two_side_verifier is not None else {}),
         **view_diag,
     }

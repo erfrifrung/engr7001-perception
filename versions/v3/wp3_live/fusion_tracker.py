@@ -197,8 +197,12 @@ class WP3TemporalTracker:
         if not np.isfinite(now_s):
             raise ValueError("Tracker clock must be finite")
         if now_s < self._last_now_s:
-            # Handle bag seek backwards cleanly
-            self.reset()
+            if (self._last_now_s - now_s) > 0.5:
+                # Genuine backwards bag seek (>0.5 s): reset cleanly
+                self.reset()
+            else:
+                # Small NTP/wall-clock step or executor jitter (<0.5 s): clamp instead of wiping obstacles!
+                now_s = self._last_now_s
         self._last_now_s = now_s
 
         max_unseen_s = self.hidden_retire_max_s if self.retire_on_observed_free else self.th.retire_s

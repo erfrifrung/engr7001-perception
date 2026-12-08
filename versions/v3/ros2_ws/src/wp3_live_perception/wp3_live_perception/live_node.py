@@ -314,7 +314,7 @@ class WP3LivePerceptionNode(Node):
             reliability=ReliabilityPolicy.BEST_EFFORT,
             durability=DurabilityPolicy.VOLATILE,
             history=HistoryPolicy.KEEP_LAST,
-            depth=4,
+            depth=1,  # Keep only freshest frame in DDS queue to minimize callback->tick pose age
         )
 
         # Keep a few headers so DDS callback order cannot discard a complete exposure.
@@ -337,6 +337,7 @@ class WP3LivePerceptionNode(Node):
 
         self._sensor_cb_group = ReentrantCallbackGroup()
         self._tick_cb_group = MutuallyExclusiveCallbackGroup()
+        self._tick_lock = threading.Lock()
 
         for role, ns in self._camera_namespaces.items():
             self.create_subscription(
@@ -698,6 +699,14 @@ class WP3LivePerceptionNode(Node):
         return self._decode_view(sel), health
 
     def _tick(self) -> None:
+        if not self._tick_lock.acquire(blocking=False):
+            return
+        try:
+            self._tick_impl()
+        finally:
+            self._tick_lock.release()
+
+    def _tick_impl(self) -> None:
         now_ns = self.get_clock().now().nanoseconds
         now_s = now_ns * 1e-9
         wrist_sel, wrist_h = self._select_pair("wrist", now_s)
@@ -891,6 +900,7 @@ class WP3LivePerceptionNode(Node):
             "dwell_reason": epoch.dwell.reason if epoch.dwell else None,
             "fallback_mode": epoch.fallback_mode,
             "camera_health": cam_health,
+            "cross_view_disagreement": (epoch.evidence_log or {}).get("cross_view_disagreement"),
             "stage_timings_ms": epoch.stage_timings_ms,
             "gpu_telemetry": self._last_gpu_telemetry,
         })))
