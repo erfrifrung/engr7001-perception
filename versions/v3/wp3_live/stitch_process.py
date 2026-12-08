@@ -27,6 +27,7 @@ from typing import Any, Mapping
 import numpy as np
 
 from .gpu_env_stitcher import AsyncStitchWorker, MultiViewEnvironmentStitcher, StitchedEnvironment, encode_wp3c_binary
+from .advisory_process import optional_gpu_lock
 
 _STARTUP_TIMEOUT_S = float(os.environ.get('WP3_STITCH_PROCESS_STARTUP_S', '60'))
 
@@ -98,7 +99,8 @@ def _child_main(rx_fd: int, tx_fd: int) -> int:
                 views[role] = {'depth_raw': depth, 'rgb_img': rgb, 'rays_f32': rays[meta['ray_key']],
                                'depth_scale_m': meta['scale'], 'T_table_cam': meta['T']}
             try:
-                env = st.stitch(views, **kw)
+                with optional_gpu_lock(bool(params['use_gpu'])):
+                    env = st.stitch(views, **kw)
                 pkt = encode_wp3c_binary(env, seq=seq, stamp_ns=stamp_ns, calib_epoch=epoch)
             except Exception as e:  # noqa: BLE001  (report, keep serving)
                 tx.send(('error', seq, repr(e)))

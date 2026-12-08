@@ -17,3 +17,5 @@ recordings/
 .env.*
 *.key
 *.pem
+# Native Tier-C pybind11 extension (built locally via scripts/build_tier_c.sh)
+_wp3_cpp_core*.so

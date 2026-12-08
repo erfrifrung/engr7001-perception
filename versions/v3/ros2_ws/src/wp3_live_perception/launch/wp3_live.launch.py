@@ -4,6 +4,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -50,6 +51,22 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("cross_view_max_skew_s", default_value="0.070"),
         DeclareLaunchArgument("enable_gpu_boundaries", default_value="false"),
         DeclareLaunchArgument("gpu_mode", default_value="auto"),
+        DeclareLaunchArgument("use_cpp_ingest", default_value="false"),
+        DeclareLaunchArgument("shm_name", default_value=""),
+        DeclareLaunchArgument("advisory_out_of_process", default_value="true"),
+        Node(
+            package="wp3_cpp_ingest",
+            executable="wp3_cpp_ingest_node",
+            name="wp3_cpp_ingest",
+            output="screen",
+            condition=IfCondition(LaunchConfiguration("use_cpp_ingest")),
+            parameters=[{
+                "wrist_ns": LaunchConfiguration("wrist_ns"),
+                "side_ns": LaunchConfiguration("side_ns"),
+                "third_ns": ParameterValue(LaunchConfiguration("third_ns"), value_type=str),
+                "shm_name": ParameterValue(LaunchConfiguration("shm_name"), value_type=str),
+            }],
+        ),
         Node(
             package="wp3_live_perception",
             executable="wp3_live_node",
@@ -90,6 +107,9 @@ def generate_launch_description() -> LaunchDescription:
                 "semantic_min_period_s": ParameterValue(LaunchConfiguration("semantic_min_period_s"), value_type=float),
                 "enable_gpu_boundaries": ParameterValue(LaunchConfiguration("enable_gpu_boundaries"), value_type=bool),
                 "gpu_mode": ParameterValue(LaunchConfiguration("gpu_mode"), value_type=str),
+                "use_cpp_ingest": ParameterValue(LaunchConfiguration("use_cpp_ingest"), value_type=bool),
+                "shm_name": ParameterValue(LaunchConfiguration("shm_name"), value_type=str),
+                "advisory_out_of_process": ParameterValue(LaunchConfiguration("advisory_out_of_process"), value_type=bool),
             }],
         ),
     ])

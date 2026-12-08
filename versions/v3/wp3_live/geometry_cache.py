@@ -618,6 +618,33 @@ def deproject_roi_points_fast(
     su0, sv0 = (u0 // stride) * stride, (v0 // stride) * stride
     crop_frac = float((u1 - u0) * (v1 - v0)) / max(1, W * H)
 
+    from .cpp_bridge import get_cpp_core
+    _cpp = get_cpp_core()
+    if _cpp is not None and depth_raw.dtype == np.uint16:
+        T = np.asarray(T_table_cam, dtype=np.float64).reshape(4, 4)
+        R_f32 = np.ascontiguousarray(T[:3, :3], dtype=np.float32)
+        t_f32 = np.ascontiguousarray(T[:3, 3], dtype=np.float32)
+        pts_tbl, rgb_out = _cpp.deproject_roi_points_cpp(
+            depth_raw,
+            rgb_img,
+            cam.rays_f32,
+            R_f32,
+            t_f32,
+            int(sv0), int(v1), int(su0), int(u1), int(stride),
+            float(cam.depth_scale_m),
+            float(min_depth_m),
+            float(max_depth_m),
+            (float(roi_xyz_min[0]), float(roi_xyz_min[1]), float(roi_xyz_min[2])),
+            (float(roi_xyz_max[0]), float(roi_xyz_max[1]), float(roi_xyz_max[2])),
+        )
+        return {
+            "bbox_2d": (u0, v0, u1, v1),
+            "pts_cam_f32": np.zeros((0, 3), np.float32),
+            "pts_tbl_f32": pts_tbl,
+            "rgb_u8": rgb_out,
+            "crop_frac": crop_frac,
+        }
+
     crop_key = (id(cam), cam.width, cam.height, sv0, v1, su0, u1, stride)
     ctab = _FAST_CROP_TABLES.get(crop_key)
     if ctab is None:

@@ -60,6 +60,8 @@ WRIST_NS="/perception/wrist"
 SIDE_NS="/perception/tripod"
 THIRD_NS=""
 RATE_HZ="15.0"
+CPP_INGEST="false"
+ADVISORY_OOP="true"
 V3="false"
 V3_SOLVER="prove"
 V3_BUDGET="-1.0"
@@ -119,6 +121,9 @@ while [[ $# -gt 0 ]]; do
         --semantic-weights) SEMANTIC_WEIGHTS="$2"; GPU_PIPELINE=true; shift 2 ;;
         --visual-prompts) VISUAL_PROMPTS="$2"; GPU_PIPELINE=true; shift 2 ;;
         --semantic-prompts) SEMANTIC_PROMPTS="$2"; shift 2 ;;
+        --cpp-ingest) CPP_INGEST="$(onoff "$2")"; shift 2 ;;
+        --advisory-oop) ADVISORY_OOP="$(onoff "$2")"; shift 2 ;;
+        --tier-c) CPP_INGEST="true"; ADVISORY_OOP="true"; RATE_HZ="30.0"; PUB_OVERLAY="false"; shift ;;
         *) echo "Unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -175,6 +180,8 @@ LAUNCH_ARGS=(
     stitch_min_period_s:="$STITCH_MIN_PERIOD_S"
     semantic_min_period_s:="$SEMANTIC_MIN_PERIOD_S"
     cross_view_max_skew_s:="$CROSS_VIEW_MAX_SKEW_S"
+    use_cpp_ingest:="$CPP_INGEST"
+    advisory_out_of_process:="$ADVISORY_OOP"
 )
 [[ -n "$THIRD_NS" ]] && LAUNCH_ARGS+=(third_ns:="$THIRD_NS")
 [[ -n "$SEMANTIC_WEIGHTS" ]] && LAUNCH_ARGS+=(detector_weights_path:="$SEMANTIC_WEIGHTS")

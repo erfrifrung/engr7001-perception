@@ -232,6 +232,11 @@ def bilinear_sample_fast(
 
 
 def _heightmap_max_z_py(flat: np.ndarray, z: np.ndarray, h_flat: np.ndarray, counts_flat: np.ndarray) -> None:
+    from .cpp_bridge import get_cpp_core
+    _cpp = get_cpp_core()
+    if _cpp is not None and h_flat.dtype == np.float32 and counts_flat.dtype == np.int32 and h_flat.flags.c_contiguous and counts_flat.flags.c_contiguous:
+        _cpp.heightmap_max_z_cpp(flat, z, h_flat, counts_flat)
+        return
     h_flat.fill(-np.inf)
     counts_flat.fill(0)
     np.maximum.at(h_flat, flat, z)

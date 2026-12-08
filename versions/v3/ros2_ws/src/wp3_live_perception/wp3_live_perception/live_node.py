@@ -58,7 +58,10 @@ from wp3_live.fusion_tracker import StreamWatchdog, tracker_from_config  # noqa:
 from wp3_live.geometry_cache import CameraModelCache, StaticTFCache  # noqa: E402
 from wp3_live.gpu_boundary_generator import AsyncBoundaryWorker, GPUBoundaryGenerator  # noqa: E402
 from wp3_live.gpu_env_stitcher import AsyncStitchWorker, MultiViewEnvironmentStitcher, epoch_tag  # noqa: E402
-from wp3_live.stitch_process import make_stitch_worker  # noqa: E402
+from wp3_live.stitch_process import make_stitch_worker
+from wp3_live.advisory_process import make_advisory_workers
+from wp3_live.shm_ingest_client import ShmIngestClient
+from wp3_live.cpp_bridge import cpp_core_status, get_cpp_core  # noqa: E402
 from wp3_live.gpu_mask_worker import AsyncMaskWorker, SAM2MaskChallenger  # noqa: E402
 from wp3_live.gpu_object_detector import AsyncDetectorWorker, GPUObjectDetector  # noqa: E402
 from wp3_live.io_worker import AsyncIOArtifactWriter  # noqa: E402
@@ -109,6 +112,9 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("publish_overlay", True)
         self.declare_parameter("save_dir", "")
         self.declare_parameter("rate_hz", 15.0)
+        self.declare_parameter("use_cpp_ingest", False)
+        self.declare_parameter("shm_name", "")
+        self.declare_parameter("advisory_out_of_process", True)
         self.declare_parameter("enable_gpu_mask_worker", False)
         self.declare_parameter("sam2_weights_path", "")
         self.declare_parameter("enable_gpu_stitcher", False)
@@ -256,28 +262,36 @@ class WP3LivePerceptionNode(Node):
                 use_gpu=use_gpu_flag,
                 log=self.get_logger().info,
             )
-        if enable_detector:
+        self._advisory_hub = None
+        if enable_detector or enable_boundary:
             det_w = str(self.get_parameter("detector_weights_path").value) or None
             vp_path = str(self.get_parameter("visual_prompts_path").value) or None
             sem_prompts = str(self.get_parameter("semantic_prompts").value) or None
             zb_mm = float(self.get_parameter("semantic_zbuffer_tol_mm").value)
-            det_obj = GPUObjectDetector(
-                weights_path=det_w,
+            adv_oop = bool(self.get_parameter("advisory_out_of_process").value)
+            det_worker, bnd_worker, hub = make_advisory_workers(
+                enable_detector=enable_detector,
+                enable_boundary=enable_boundary,
                 use_gpu=use_gpu_flag,
+                out_of_process=adv_oop,
+                weights_path=det_w,
                 prompts=sem_prompts,
                 visual_prompts_path=vp_path,
                 semantic_min_period_s=semantic_period,
                 zbuffer_tol_m=(zb_mm / 1000.0) if zb_mm > 0.0 else None,
+                log=self.get_logger().info,
+            )
+            self._detector_worker = det_worker
+            self._boundary_worker = bnd_worker
+            self._advisory_hub = hub
+            learned_info = hub.detector_learned if hub is not None else (
+                getattr(getattr(det_worker, "detector", None), "learned", {}) if det_worker is not None else {}
             )
             self.get_logger().info(
-                f"V4 semantic layer: available={det_obj.learned.get('available')} "
-                f"model={det_obj.learned.get('model_id')} mode={det_obj.learned.get('prompt_mode')} "
-                f"reason={det_obj.learned.get('reason') or 'ok'}"
-            )
-            self._detector_worker = AsyncDetectorWorker(det_obj)
-        if enable_boundary:
-            self._boundary_worker = AsyncBoundaryWorker(
-                GPUBoundaryGenerator(use_gpu=use_gpu_flag)
+                f"V4 semantic layer ({'process' if hub is not None else 'thread'}): "
+                f"available={learned_info.get('available')} "
+                f"model={learned_info.get('model_id')} mode={learned_info.get('prompt_mode')} "
+                f"reason={learned_info.get('reason') or 'ok'}"
             )
 
         self.save_dir = Path(save_dir_str) if save_dir_str else None
@@ -339,22 +353,37 @@ class WP3LivePerceptionNode(Node):
         self._tick_cb_group = MutuallyExclusiveCallbackGroup()
         self._tick_lock = threading.Lock()
 
-        for role, ns in self._camera_namespaces.items():
-            self.create_subscription(
-                Image, f"{ns}/color/image_raw", lambda m, r=role: self._on_img(r, "rgb", m),
-                sensor_qos, callback_group=self._sensor_cb_group,
-            )
-            self.create_subscription(
-                Image, f"{ns}/aligned_depth_to_color/image_raw", lambda m, r=role: self._on_img(r, "depth", m),
-                sensor_qos, callback_group=self._sensor_cb_group,
-            )
-            self.create_subscription(
-                CameraInfo, f"{ns}/color/camera_info", lambda m, r=role: self._on_cinfo(r, m),
-                sensor_qos, callback_group=self._sensor_cb_group,
-            )
+        self._use_cpp_ingest = bool(self.get_parameter("use_cpp_ingest").value)
+        self._shm_client: ShmIngestClient | None = None
+        self._shm_stop = threading.Event()
+        self._shm_watcher_thread: threading.Thread | None = None
+        self._shm_last_global_seq = 0
 
-        self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10, callback_group=self._sensor_cb_group)
-        self.create_subscription(Imu, f"{self.wrist_ns}/gyro/sample", self._on_gyro, 10, callback_group=self._sensor_cb_group)
+        if self._use_cpp_ingest:
+            shm_name = str(self.get_parameter("shm_name").value).strip()
+            self._shm_client = ShmIngestClient(shm_name=shm_name)
+            self._shm_client.connect()
+            self.get_logger().info(
+                f"Tier-C C++ SHM ingest ENABLED: shm={self._shm_client.shm_path} "
+                f"(connected={self._shm_client.is_connected}, zero rclpy Image/Joint/Gyro subs)"
+            )
+        else:
+            for role, ns in self._camera_namespaces.items():
+                self.create_subscription(
+                    Image, f"{ns}/color/image_raw", lambda m, r=role: self._on_img(r, "rgb", m),
+                    sensor_qos, callback_group=self._sensor_cb_group,
+                )
+                self.create_subscription(
+                    Image, f"{ns}/aligned_depth_to_color/image_raw", lambda m, r=role: self._on_img(r, "depth", m),
+                    sensor_qos, callback_group=self._sensor_cb_group,
+                )
+                self.create_subscription(
+                    CameraInfo, f"{ns}/color/camera_info", lambda m, r=role: self._on_cinfo(r, m),
+                    sensor_qos, callback_group=self._sensor_cb_group,
+                )
+
+            self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10, callback_group=self._sensor_cb_group)
+            self.create_subscription(Imu, f"{self.wrist_ns}/gyro/sample", self._on_gyro, 10, callback_group=self._sensor_cb_group)
 
         # Isolated display-only outputs (/wp3_live/* — ZERO MoveIt clients!)
         self.pub_scene = self.create_publisher(String, "/wp3_live/scene_observation", 10)
@@ -373,6 +402,11 @@ class WP3LivePerceptionNode(Node):
         if enable_boundary and semantic_period > 0:
             self._boundary_worker = SubmitThrottle(self._boundary_worker, semantic_period)
         self.create_timer(1.0 / rate_hz, self._tick, callback_group=self._tick_cb_group)
+        if self._use_cpp_ingest:
+            self._shm_watcher_thread = threading.Thread(
+                target=self._shm_watch_loop, name="wp3_shm_watch", daemon=True
+            )
+            self._shm_watcher_thread.start()
         # 4/8 Dec 2026: decoupled 3D stitcher timer (WP3_STITCH_HZ > 0) keeps the point cloud independent of slow ticks.
         try:
             self._stitch_hz = min(15.0, max(0.0, float(os.environ.get("WP3_STITCH_HZ", "0") or 0.0)))
@@ -521,7 +555,113 @@ class WP3LivePerceptionNode(Node):
             self._cached_robot_links = None
         return out
 
+    def _shm_watch_loop(self) -> None:
+        """Event-driven sub-ms watcher waking _tick via GuardCondition when wp3_cpp_ingest publishes new frames."""
+        while not self._shm_stop.is_set():
+            client = self._shm_client
+            if client is not None and client.is_connected:
+                gseq = client.global_frame_seq()
+                if gseq != self._shm_last_global_seq:
+                    self._shm_last_global_seq = gseq
+                    now_ns = time.monotonic_ns()
+                    if (now_ns - self._last_tick_end_ns) >= self._min_trigger_gap_ns and self._pair_gc is not None:
+                        self._pair_gc.trigger()
+            self._shm_stop.wait(0.0005)
+
+    def _drain_shm_aux(self) -> None:
+        """Drain newly arrived /joint_states and /gyro/sample entries from C++ SHM rings."""
+        client = self._shm_client
+        if client is None or not client.is_connected:
+            return
+        now_s = self._now_s()
+        for js in client.drain_joint_states():
+            self._has_joint_states = True
+            s = js["stamp_ns"] * 1e-9
+            self.dwell_gate.push_joint_state(s if s > 0 else now_s, np.asarray(js["position"], dtype=np.float64))
+            pos = dict(zip(js["name"], js["position"]))
+            jnames = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+            if all(n in pos for n in jnames):
+                self._latest_q6 = [float(pos[n]) for n in jnames]
+                self._latest_drive = float(pos.get("drive_joint", 0.0))
+        for g in client.drain_gyro_samples():
+            s = g["stamp_ns"] * 1e-9
+            self.dwell_gate.push_imu_gyro(
+                s if s > 0 else now_s,
+                np.array([g["wx"], g["wy"], g["wz"]], dtype=np.float64),
+            )
+
+    def _select_pair_shm(self, role: str, now_s: float) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        client = self._shm_client
+        if client is None:
+            return None, {"status": "shm_not_configured"}
+        alive, shm_tel = client.check_health()
+        if not alive:
+            return None, {"status": "shm_producer_offline", "shm": shm_tel}
+        cm_raw = client.read_camera_model(role)
+        if cm_raw is None:
+            return None, {"status": "waiting_camera_info"}
+        meta = client.read_latest_pair_meta(role, max_skew_ms=self.cfg.thresholds.max_pair_skew_s * 1000.0)
+        if meta is None:
+            return None, {"status": "waiting_streams"}
+        rgb_d, dep_d = client.copy_pair_arrays(meta)
+        if rgb_d is None or dep_d is None:
+            return None, {"status": "shm_torn_retry_drop"}
+
+        h_rgb = int(rgb_d["stamp_ns"])
+        rx_rgb_ns = int(rgb_d["rx_ns"])
+        rgb_np = rgb_d["array"]
+        dep_np = dep_d["array"]
+        health = self.watchdog.update(role, h_rgb, rx_rgb_ns * 1e-9, now_s, rgb_np.data)
+
+        cam_profile = self.cfg.wrist if role == "wrist" else (self.cfg.third if role == "third" else self.cfg.side)
+        cam = self.cam_cache.get(
+            role,
+            cm_raw.width,
+            cm_raw.height,
+            np.asarray(cm_raw.K, dtype=np.float64).reshape(-1),
+            np.asarray(cm_raw.D, dtype=np.float64),
+            cm_raw.frame_id or f"{role}_color_optical_frame",
+            cam_profile.depth_scale_m,
+        )
+        use_static_tf = (role != "wrist") or (not self._has_joint_states and self.static_tf_refresh_s is not None)
+        stamp_msg = None if use_static_tf else Time(nanoseconds=h_rgb).to_msg()
+        T_tc = self._lookup_mat(
+            self.cfg.frame_id,
+            cam.frame_id,
+            stamp_msg,
+            static=use_static_tf,
+            timeout_s=0.0 if use_static_tf else 0.002,
+        )
+        if role == "third" and T_tc is None:
+            return None, {"status": "missing_table_tf", "tf_valid": False}
+        if (rgb_np.shape[0], rgb_np.shape[1]) != (cam.height, cam.width) or (dep_np.shape[0], dep_np.shape[1]) != (rgb_np.shape[0], rgb_np.shape[1]):
+            return None, {"status": "camera_info_shape_mismatch", "tf_valid": T_tc is not None}
+        sel = {
+            "role": role,
+            "cam": cam,
+            "rgb_np": rgb_np,
+            "dep_np": dep_np,
+            "T_tc": T_tc,
+            "h_rgb": h_rgb,
+            "rx_rgb_ns": rx_rgb_ns,
+            "is_fresh": not health.stale,
+            "is_frozen": health.frozen,
+        }
+        return sel, {
+            "status": "frozen" if health.frozen else ("stale" if health.stale else "ok"),
+            "stamp_ns": h_rgb,
+            "age_ms": round((now_s - h_rgb * 1e-9) * 1000.0, 2),
+            "rx_minus_hdr_ms": round((rx_rgb_ns - h_rgb) * 1e-6, 2),
+            "tf_valid": T_tc is not None,
+            "ingest": "cpp_shm",
+        }
+
     def _select_pair(self, role: str, now_s: float) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if self._use_cpp_ingest:
+            return self._select_pair_shm(role, now_s)
+        if self._use_cpp_ingest:
+            sel_new, _ = self._select_pair_shm(role, self._now_s())
+            return sel_new if sel_new is not None else base
         with self._latest_lock:
             buf = self._latest[role]
             rgb, depth, cinfo = buf["rgb"], buf["depth"], buf["cinfo"]
@@ -669,6 +809,20 @@ class WP3LivePerceptionNode(Node):
     def _decode_view(self, sel: dict[str, Any] | None) -> ViewInput | None:
         if sel is None:
             return None
+        if "rgb_np" in sel and "dep_np" in sel:
+            role = sel["role"]
+            return ViewInput(
+                role="tripod" if role == "side" else role,
+                cam=sel["cam"],
+                rgb_img=sel["rgb_np"],
+                depth_raw=sel["dep_np"],
+                T_table_cam=sel["T_tc"],
+                stamp_ns=sel["h_rgb"],
+                rx_ns=sel["rx_rgb_ns"],
+                is_fresh=sel["is_fresh"],
+                is_frozen=sel["is_frozen"],
+                pose_frame_mode="table",
+            )
         msg_rgb, msg_dep = sel["msg_rgb"], sel["msg_dep"]
         if msg_rgb.encoding == "rgb8" and msg_rgb.step == msg_rgb.width * 3:
             rgb_np = np.frombuffer(msg_rgb.data, dtype=np.uint8).reshape(msg_rgb.height, msg_rgb.width, 3).copy()
@@ -707,6 +861,8 @@ class WP3LivePerceptionNode(Node):
             self._tick_lock.release()
 
     def _tick_impl(self) -> None:
+        if self._use_cpp_ingest:
+            self._drain_shm_aux()
         now_ns = self.get_clock().now().nanoseconds
         now_s = now_ns * 1e-9
         wrist_sel, wrist_h = self._select_pair("wrist", now_s)
@@ -741,7 +897,12 @@ class WP3LivePerceptionNode(Node):
 
         dwell = None
         if wrist_vi is not None:
-            gray_w = cv2.cvtColor(wrist_vi.rgb_img, cv2.COLOR_RGB2GRAY)
+            _cpp_mod = get_cpp_core()
+            if _cpp_mod is not None and wrist_vi.rgb_img.ndim == 3:
+                _h, _w = wrist_vi.rgb_img.shape[:2]
+                gray_w = _cpp_mod.rgb_roi_to_gray_cpp(wrist_vi.rgb_img, 0, 0, _w, _h, 2 if _w >= 960 else 1)
+            else:
+                gray_w = cv2.cvtColor(wrist_vi.rgb_img, cv2.COLOR_RGB2GRAY)
             dwell = self.dwell_gate.evaluate(wrist_vi.stamp_ns * 1e-9, gray_w)
 
         ext_masks = None
@@ -903,6 +1064,10 @@ class WP3LivePerceptionNode(Node):
             "cross_view_disagreement": (epoch.evidence_log or {}).get("cross_view_disagreement"),
             "stage_timings_ms": epoch.stage_timings_ms,
             "gpu_telemetry": self._last_gpu_telemetry,
+            "tier_c": {
+                "cpp_core": cpp_core_status(),
+                "cpp_ingest": (self._shm_client.check_health()[1] if self._shm_client is not None else {"connected": False, "enabled": False}),
+            },
         })))
 
         header = Header(frame_id=self.cfg.frame_id, stamp=self.get_clock().now().to_msg())
@@ -1011,6 +1176,12 @@ class WP3LivePerceptionNode(Node):
         self.pub_markers.publish(arr)
 
     def destroy_node(self) -> bool:
+        if getattr(self, "_shm_stop", None) is not None:
+            self._shm_stop.set()
+        if getattr(self, "_shm_watcher_thread", None) is not None:
+            self._shm_watcher_thread.join(timeout=0.5)
+        if getattr(self, "_shm_client", None) is not None:
+            self._shm_client.close()
         if getattr(self, "_pair_gc", None) is not None:
             self.destroy_guard_condition(self._pair_gc)
             self._pair_gc = None
@@ -1029,6 +1200,9 @@ class WP3LivePerceptionNode(Node):
         if getattr(self, "_boundary_worker", None) is not None:
             self._boundary_worker.stop()
             self._boundary_worker = None
+        if getattr(self, "_advisory_hub", None) is not None:
+            self._advisory_hub.stop()
+            self._advisory_hub = None
         if getattr(self, "_io_writer", None) is not None:
             self._io_writer.stop()
             self._io_writer = None
