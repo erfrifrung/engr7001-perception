@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+import threading
 from dataclasses import dataclass
 import cv2
 import numpy as np
@@ -43,24 +44,33 @@ class WristDwellGate:
         self._gyro: deque[tuple[float, np.ndarray]] = deque(maxlen=512)
         self._bias_samples: list[np.ndarray] = []
         self._gyro_bias: np.ndarray = np.zeros(3, dtype=np.float64)
+        # joint-state / IMU callbacks run on other executor threads than evaluate() (MultiThreadedExecutor +
+        # ReentrantCallbackGroup): without this lock evaluate() can crash with "deque mutated during iteration"
+        self._lock = threading.Lock()
 
     def push_joint_state(self, stamp_s: float, positions_rad: np.ndarray, velocities_rad_s: np.ndarray | None = None) -> None:
         q = np.asarray(positions_rad, dtype=np.float64).ravel()
-        self._joints.append((float(stamp_s), q))
+        with self._lock:
+            self._joints.append((float(stamp_s), q))
 
     def push_imu_gyro(self, stamp_s: float, omega_rad_s: np.ndarray) -> None:
         w = np.asarray(omega_rad_s, dtype=np.float64).ravel()
-        self._gyro.append((float(stamp_s), w))
-        # Estimate initial DC bias from low-rate samples
-        if len(self._bias_samples) < 200 and np.linalg.norm(w) < np.deg2rad(2.0):
-            self._bias_samples.append(w)
-            if len(self._bias_samples) >= 20:
-                self._gyro_bias = np.median(self._bias_samples, axis=0)
+        with self._lock:
+            self._gyro.append((float(stamp_s), w))
+            # Estimate initial DC bias from low-rate samples
+            if len(self._bias_samples) < 200 and np.linalg.norm(w) < np.deg2rad(2.0):
+                self._bias_samples.append(w)
+                if len(self._bias_samples) >= 20:
+                    self._gyro_bias = np.median(self._bias_samples, axis=0)
 
     def evaluate(self, frame_stamp_s: float, gray_roi: np.ndarray | None = None) -> DwellStatus:
         t0 = frame_stamp_s - self.window_s
+        with self._lock:  # snapshot under the lock, compute outside it
+            joints = list(self._joints)
+            gyro = list(self._gyro)
+            gyro_bias = self._gyro_bias.copy()
         # 1. FK / joint-state primary check over [t0, frame_stamp_s]
-        js = [(t, q) for (t, q) in self._joints if t0 <= t <= frame_stamp_s + 0.03]
+        js = [(t, q) for (t, q) in joints if t0 <= t <= frame_stamp_s + 0.03]
         fk_qualified = False
         max_qd: float | None = None
         if len(js) >= 2:
@@ -74,7 +84,7 @@ class WristDwellGate:
                 fk_qualified = max_qd <= self.max_joint_speed
 
         # 2. Secondary debiased IMU RMS & peak
-        gs = [np.rad2deg(w - self._gyro_bias) for (t, w) in self._gyro if t0 <= t <= frame_stamp_s + 0.03]
+        gs = [np.rad2deg(w - gyro_bias) for (t, w) in gyro if t0 <= t <= frame_stamp_s + 0.03]
         imu_rms: float | None = None
         imu_peak: float | None = None
         imu_ok = True
