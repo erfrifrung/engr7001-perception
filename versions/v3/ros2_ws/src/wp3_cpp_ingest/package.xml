@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>wp3_cpp_ingest</name>
+  <version>0.1.0</version>
+  <description>Native C++ ROS 2 Jazzy zero-GIL sensor ingest daemon writing multi-slot POSIX SHM for WP3 30 Hz perception.</description>
+  <maintainer email="shadihamadamin@gmail.com">Shadi Hamadamin</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
