@@ -6,6 +6,7 @@ import gc
 from dataclasses import replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -57,6 +58,7 @@ from wp3_live.fusion_tracker import StreamWatchdog, tracker_from_config  # noqa:
 from wp3_live.geometry_cache import CameraModelCache, StaticTFCache  # noqa: E402
 from wp3_live.gpu_boundary_generator import AsyncBoundaryWorker, GPUBoundaryGenerator  # noqa: E402
 from wp3_live.gpu_env_stitcher import AsyncStitchWorker, MultiViewEnvironmentStitcher, epoch_tag  # noqa: E402
+from wp3_live.stitch_process import make_stitch_worker  # noqa: E402
 from wp3_live.gpu_mask_worker import AsyncMaskWorker, SAM2MaskChallenger  # noqa: E402
 from wp3_live.gpu_object_detector import AsyncDetectorWorker, GPUObjectDetector  # noqa: E402
 from wp3_live.io_worker import AsyncIOArtifactWriter  # noqa: E402
@@ -176,6 +178,7 @@ class WP3LivePerceptionNode(Node):
         enable_stitch = mode != "off" and stitch_period >= 0 and bool(self.get_parameter("enable_gpu_stitcher").value)
         enable_detector = mode != "off" and semantic_period >= 0 and bool(self.get_parameter("enable_gpu_detector").value)
         enable_boundary = mode != "off" and semantic_period >= 0 and bool(self.get_parameter("enable_gpu_boundaries").value)
+        self._advisory_mode = mode
         self.get_logger().info(f"advisory_mode={mode}; cross_view_max_skew_s={cross_view_max_skew_s}")
         sam2_weights = str(self.get_parameter("sam2_weights_path").value)
         use_temporal_skip = bool(self.get_parameter("enable_temporal_skip").value)
@@ -243,10 +246,16 @@ class WP3LivePerceptionNode(Node):
                 f"{', FALLBACK: ' + self._gpu_report.get('reason', '') if self._gpu_report.get('fallback') else ''})")
         self._stitch_seq = 0
         if enable_stitch:
-            self._env_stitcher = AsyncStitchWorker(MultiViewEnvironmentStitcher(
+            # 8 Dec 2026: out-of-process stitcher avoids Python GIL starvation and duplicate parent ROCm HIP contexts;
+            # WP3_STITCH_PROCESS=0 or child failure falls back seamlessly to AsyncStitchWorker.
+            self._env_stitcher = make_stitch_worker(
+                MultiViewEnvironmentStitcher(
+                    use_gpu=False,
+                    stride=int(self.get_parameter("stitcher_stride").value),
+                ),
                 use_gpu=use_gpu_flag,
-                stride=int(self.get_parameter("stitcher_stride").value),
-            ))
+                log=self.get_logger().info,
+            )
         if enable_detector:
             det_w = str(self.get_parameter("detector_weights_path").value) or None
             vp_path = str(self.get_parameter("visual_prompts_path").value) or None
@@ -321,7 +330,7 @@ class WP3LivePerceptionNode(Node):
         self._has_joint_states = False
         self._latest_q6: list[float] | None = None
         self._latest_drive: float = 0.0
-        self._last_gpu_telemetry: dict[str, Any] = {}
+        self._last_gpu_telemetry: dict[str, Any] = {"advisory_mode": self._advisory_mode}
         self._last_triggered_stamp_ns = -1
         self._last_tick_end_ns = 0
         self._min_trigger_gap_ns = int(0.80e9 / rate_hz)
@@ -363,6 +372,19 @@ class WP3LivePerceptionNode(Node):
         if enable_boundary and semantic_period > 0:
             self._boundary_worker = SubmitThrottle(self._boundary_worker, semantic_period)
         self.create_timer(1.0 / rate_hz, self._tick, callback_group=self._tick_cb_group)
+        # 4/8 Dec 2026: decoupled 3D stitcher timer (WP3_STITCH_HZ > 0) keeps the point cloud independent of slow ticks.
+        try:
+            self._stitch_hz = min(15.0, max(0.0, float(os.environ.get("WP3_STITCH_HZ", "0") or 0.0)))
+        except ValueError:
+            self._stitch_hz = 0.0
+        self._stitch_state_lock = threading.Lock()
+        self._last_sels: dict[str, Any] = {}
+        self._stitch_new = None
+        self._stitch_err_t = 0.0
+        if self._env_stitcher is not None and self._stitch_hz > 0.0:
+            self._stitch_cb_group = MutuallyExclusiveCallbackGroup()
+            self.create_timer(1.0 / self._stitch_hz, self._stitch_tick, callback_group=self._stitch_cb_group)
+            self.get_logger().info(f"3D stitcher decoupled from the perception tick: {self._stitch_hz:.1f} Hz timer")
         if self.event_driven_wakeup:
             self._pair_gc = self.create_guard_condition(self._tick, callback_group=self._tick_cb_group)
         self.get_logger().info(
@@ -569,6 +591,80 @@ class WP3LivePerceptionNode(Node):
             "tf_valid": T_tc is not None,
         }
 
+    def _fresh_sel(self, role: str) -> dict[str, Any] | None:
+        """Newest complete RGB+depth pair reusing tick's checked selection (no watchdog side-effects)."""
+        with self._stitch_state_lock:
+            base = self._last_sels.get(role)
+        if base is None:
+            return None
+        with self._latest_lock:
+            buf = self._latest[role]
+            common = buf["rgb"].keys() & buf["depth"].keys()
+            if not common:
+                return base
+            h = max(common)
+            if h <= base["h_rgb"]:
+                return base
+            (rx_ns, msg_rgb), (_, msg_dep) = buf["rgb"][h], buf["depth"][h]
+        if (msg_rgb.height, msg_rgb.width) != (base["cam"].height, base["cam"].width) or \
+                (msg_dep.height, msg_dep.width) != (msg_rgb.height, msg_rgb.width):
+            return base
+        T_tc = base["T_tc"]
+        if role == "wrist" and self._has_joint_states:
+            T_tc = self._lookup_mat(self.cfg.frame_id, base["cam"].frame_id, msg_rgb.header.stamp, static=False,
+                                    timeout_s=0.005)
+            if T_tc is None:
+                return base
+        return dict(base, msg_rgb=msg_rgb, msg_dep=msg_dep, h_rgb=h, rx_rgb_ns=rx_ns, T_tc=T_tc)
+
+    def _stitch_tick(self) -> None:
+        worker = self._env_stitcher
+        if worker is None:
+            return
+        try:
+            views = {key: self._decode_view(self._fresh_sel(role))
+                     for role, key in (("wrist", "wrist"), ("side", "tripod"), ("third", "third"))}
+            if all(v is None for v in views.values()):
+                return
+            T_tw = self._lookup_mat(self.cfg.frame_id, "world", static=True)
+            self._stitch_seq += 1
+            worker.submit(
+                views, seq=self._stitch_seq,
+                stamp_ns=max(int(v.stamp_ns) for v in views.values() if v is not None),
+                calib_epoch=epoch_tag(self.cfg.calib_epoch),
+                q6=self._latest_q6, drive_joint=self._latest_drive, T_frame_world=T_tw,
+                frame_id=self.cfg.frame_id, mode=self._stitcher_mode,
+            )
+            done = worker.poll()
+            if done is None:
+                return
+            stitched, pkt, seq, st_ns = done
+            msg_pc = UInt8MultiArray()
+            msg_pc.data = array.array("B", pkt)
+            self.pub_stitched.publish(msg_pc)
+            self._last_gpu_telemetry.update({
+                "advisory_mode": self._advisory_mode,
+                "stitcher_ms": stitched.latency_ms,
+                "stitcher_backend": stitched.backend,
+                "stitched_points": int(len(stitched.pts_xyz)),
+                "masked_robot_points": int(stitched.masked_robot_points),
+                "stitch_seq": seq, "stitch_dropped": worker.dropped,
+                "stitch_frame_age_ms": round((self.get_clock().now().nanoseconds - st_ns) / 1e6, 1),
+                "stitch_hz_target": self._stitch_hz,
+                "stitch_worker": getattr(worker, "mode", "thread"),
+                "stitch_ipc_ms": getattr(worker, "ipc_ms", 0.0),
+                "per_view_points": stitched.per_view_counts,
+                "calibration_epoch_tag": epoch_tag(self.cfg.calib_epoch),
+                "gpu": {k: v for k, v in self._gpu_report.items() if k != "probe"},
+            })
+            with self._stitch_state_lock:
+                self._stitch_new = stitched
+        except Exception as e:  # noqa: BLE001
+            now = time.monotonic()
+            if now - self._stitch_err_t > 5.0:
+                self._stitch_err_t = now
+                self.get_logger().error(f"stitch tick failed: {e!r}")
+
     def _decode_view(self, sel: dict[str, Any] | None) -> ViewInput | None:
         if sel is None:
             return None
@@ -631,6 +727,8 @@ class WP3LivePerceptionNode(Node):
         wrist_vi = self._decode_view(wrist_sel)
         side_vi = self._decode_view(side_sel)
         third_vi = self._decode_view(third_sel)
+        with self._stitch_state_lock:
+            self._last_sels = {"wrist": wrist_sel, "side": side_sel, "third": third_sel}
 
         dwell = None
         if wrist_vi is not None:
@@ -709,7 +807,12 @@ class WP3LivePerceptionNode(Node):
 
         # V4 optional GPU 3-camera stitcher + dual lightweight models (advisory/visual, never blocks 15 Hz)
         stitched = None
-        if self._env_stitcher is not None and (wrist_vi is not None or side_vi is not None or third_vi is not None):
+        if self._env_stitcher is not None and self._stitch_hz > 0.0:
+            with self._stitch_state_lock:
+                new_st, self._stitch_new = self._stitch_new, None
+            if new_st is not None:
+                stitched = new_st
+        elif self._env_stitcher is not None and (wrist_vi is not None or side_vi is not None or third_vi is not None):
             T_tw = self._lookup_mat(self.cfg.frame_id, "world", static=True)
             self._stitch_seq += 1
             # hand the latest views to the background stitcher; never wait for it inside the 15 Hz tick
@@ -731,7 +834,7 @@ class WP3LivePerceptionNode(Node):
                     "stitcher_backend": stitched.backend,
                     "stitched_points": int(len(stitched.pts_xyz)),
                     "masked_robot_points": int(stitched.masked_robot_points),
-                    "stitch_seq": seq, "stitch_dropped": self._env_stitcher.dropped,
+                    "stitch_seq": seq, "advisory_mode": self._advisory_mode, "stitch_dropped": self._env_stitcher.dropped, "stitch_worker": getattr(self._env_stitcher, "mode", "thread"), "stitch_ipc_ms": getattr(self._env_stitcher, "ipc_ms", 0.0),
                     "stitch_frame_age_ms": round((self.get_clock().now().nanoseconds - st_ns) / 1e6, 1),
                     "per_view_points": stitched.per_view_counts,
                     "calibration_epoch_tag": epoch_tag(self.cfg.calib_epoch),
@@ -925,7 +1028,7 @@ class WP3LivePerceptionNode(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = WP3LivePerceptionNode()
-    executor = MultiThreadedExecutor(num_threads=3)
+    executor = MultiThreadedExecutor(num_threads=4)   # sensors, perception tick, stitch timer (+1 spare)
     executor.add_node(node)
     try:
         executor.spin()

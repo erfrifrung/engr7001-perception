@@ -101,3 +101,7 @@ Run `python3 versions/v2/scripts/verify_zero_moveit.py` from the repository root
 - These development runs used recorded wooden props and a stationary rig. Independent physical accuracy on 3D-printed blocks, comparative accuracy of the third view, and acceptance in the full twin or planning workflow remain open.
 
 Start with the [setup and replay guide](SETUP.md). See the [source and sharing inventory](INVENTORY.md) for attribution and the [local verification](VERIFICATION.md) for build and test results.
+
+## Unified 8 Dec Clean-Checkout Quickstart & WP3↔Twin Contract
+
+See [docs/WP3_TWIN_CONTRACT_AND_QUICKSTART.md](docs/WP3_TWIN_CONTRACT_AND_QUICKSTART.md) for the single clean-checkout launch route, ROS 2 topic/frame/calibration contract, version comparison, and offline vs. lab verification boundary.

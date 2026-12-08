@@ -226,6 +226,18 @@ class MultiViewEnvironmentStitcher:
         self.bounds_max = np.asarray(bounds_max, dtype=np.float32)
         self.roi_min = np.asarray(roi_min, dtype=np.float32)
         self.roi_max = np.asarray(roi_max, dtype=np.float32)
+        # Optional detail overrides from the environment (twin.sh --pc-detail high sets these). Bounded so a typo can
+        # neither starve the 15 Hz tick nor exceed the WP3C payload cap.
+        _env = __import__('os').environ
+        def _num(name, cast, lo, hi, cur):
+            try:
+                return min(hi, max(lo, cast(_env[name]))) if name in _env else cur
+            except ValueError:
+                return cur
+        self.stride = _num('WP3_STITCH_STRIDE', int, 1, 8, self.stride)
+        self.voxel_roi_m = _num('WP3_STITCH_VOXEL_ROI_MM', float, 1.0, 20.0, self.voxel_roi_m * 1000.0) / 1000.0
+        self.voxel_env_m = _num('WP3_STITCH_VOXEL_ENV_MM', float, 2.0, 30.0, self.voxel_env_m * 1000.0) / 1000.0
+        self.max_points = _num('WP3_STITCH_MAX_POINTS', int, 5000, WP3C_MAX_POINTS, self.max_points)
 
         self._torch = None
         self._device = None
@@ -631,6 +643,7 @@ class MultiViewEnvironmentStitcher:
                 )
                 p_r, c_r, n_r, w_r = self._voxel_fuse_tier_torch(pt_t[in_roi], rgb_t[in_roi], nrm_t[in_roi], conf_t[in_roi], self.voxel_roi_m)
                 p_e, c_e, n_e, w_e = self._voxel_fuse_tier_torch(pt_t[~in_roi], rgb_t[~in_roi], nrm_t[~in_roi], conf_t[~in_roi], self.voxel_env_m)
+                n_roi_pts = int(p_r.shape[0])
                 pts_f = torch.cat([p_r, p_e], dim=0).cpu().numpy()
                 rgb_f = torch.cat([c_r, c_e], dim=0).cpu().numpy()
                 nrm_f = torch.cat([n_r, n_e], dim=0).cpu().numpy()
@@ -667,19 +680,28 @@ class MultiViewEnvironmentStitcher:
             p_env, c_env, n_env, w_env = self._voxel_fuse_tier(
                 pts[~in_roi], rgb[~in_roi], nrm[~in_roi], conf[~in_roi], self.voxel_env_m
             )
+            n_roi_pts = int(len(p_roi))
             pts_f = np.vstack([p_roi, p_env])
             rgb_f = np.vstack([c_roi, c_env])
             nrm_f = np.vstack([n_roi, n_env])
             cnf_f = np.concatenate([w_roi, w_env])
 
         if len(pts_f) > self.max_points:
-            step = max(1, len(pts_f) // self.max_points)
-            pts_f, rgb_f, nrm_f, cnf_f = (
-                pts_f[::step][:self.max_points],
-                rgb_f[::step][:self.max_points],
-                nrm_f[::step][:self.max_points],
-                cnf_f[::step][:self.max_points],
-            )
+            # 4 Dec 2026 (twin lab): the point budget goes to the workspace first (fine ROI voxels kept whole), the
+            # coarse environment fills what is left; before, both were thinned evenly, blurring the workspace.
+            n_env_pts = len(pts_f) - n_roi_pts
+            roi_cap = self.max_points if n_env_pts == 0 else int(0.8 * self.max_points)   # env keeps >= 20 %
+            roi_idx = np.arange(n_roi_pts)
+            if n_roi_pts > roi_cap:
+                roi_idx = roi_idx[::max(1, -(-n_roi_pts // roi_cap))][:roi_cap]
+            room = self.max_points - len(roi_idx)
+            env_idx = np.arange(n_roi_pts, len(pts_f))
+            if room <= 0:
+                env_idx = env_idx[:0]
+            elif n_env_pts > room:
+                env_idx = env_idx[::max(1, -(-n_env_pts // room))][:room]
+            keep = np.concatenate([roi_idx, env_idx])
+            pts_f, rgb_f, nrm_f, cnf_f = pts_f[keep], rgb_f[keep], nrm_f[keep], cnf_f[keep]
 
         tris = np.zeros((0, 3), dtype=np.uint32)
         if mode == 'mesh':
