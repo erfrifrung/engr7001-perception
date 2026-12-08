@@ -290,6 +290,10 @@ def fit_cuboid_top(
         points_xyz=points_xyz,
         covariance_xy_m2=cov / max(1, len(points_xyz)),
     )
+    if bool(getattr(block, "enable_gnc_irls_fit", False)):
+        from .v34_research import gnc_irls_refine_cuboid_top
+        fit, gnc_diag = gnc_irls_refine_cuboid_top(points_xyz, fit, block)
+        diag["gnc"] = gnc_diag
     return fit, diag
 
 

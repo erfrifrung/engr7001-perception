@@ -121,6 +121,48 @@ class EpochResult:
 
 
 
+
+
+def _build_v34_free_space(
+    *,
+    primary: ViewInput,
+    grid: HeightmapGrid,
+    h_max: np.ndarray,
+    side: ViewInput | None,
+    third: ViewInput | None,
+    config: RuntimeConfig,
+    bias_comp: Any,
+):
+    """Build either bias-clamped FreeSpaceMap or multi-view Yager EvidentialFreeSpaceMap."""
+    from .v34_research import EvidentialFreeSpaceMap, ViewEvidenceGrid
+
+    h_occ = bias_comp.compensate_heightmap_occ(primary.role, grid, h_max) if bias_comp is not None else h_max
+    if not bool(getattr(config, "enable_evidential_free_space", False)):
+        return FreeSpaceMap(grid=grid, h_max=h_occ, stamp_ns=primary.stamp_ns)
+
+    views = [ViewEvidenceGrid(role=primary.role, grid=grid, h_max=h_occ, is_fresh=True, is_oblique=(primary.role != "wrist"))]
+
+    def _lazy_oblique() -> list[ViewEvidenceGrid]:
+        extra: list[ViewEvidenceGrid] = []
+        for sv in (side, third):
+            if sv is None or sv.T_table_cam is None or not sv.is_fresh or sv.is_frozen:
+                continue
+            min_d = config.side.min_depth_m if sv.role == "tripod" else config.third.min_depth_m
+            max_d = config.side.max_depth_m if sv.role == "tripod" else config.third.max_depth_m
+            dep = deproject_roi_points_fast(
+                sv.depth_raw, None, sv.cam, sv.T_table_cam,
+                config.roi_xyz_min, config.roi_xyz_max,
+                min_depth_m=min_d, max_depth_m=max_d,
+            )
+            pts_s = dep["pts_tbl_f32"][::2]
+            if len(pts_s) >= 20:
+                hm_s = build_heightmap_fast(pts_s, None, grid)
+                extra.append(ViewEvidenceGrid(role=sv.role, grid=grid, h_max=hm_s.h_max, is_fresh=True, is_oblique=True))
+        return extra
+
+    return EvidentialFreeSpaceMap(views=views, stamp_ns=primary.stamp_ns, lazy_views_fn=_lazy_oblique)
+
+
 def compute_cross_view_disagreement(
     poses: list[BlockFit],
     views: dict[str, SideViewData | None],
@@ -270,6 +312,9 @@ def _resolve_oversized_region(
         }
 
     block = config.block
+    if bool(getattr(config, 'enable_gnc_irls_fit', False)) and not getattr(block, 'enable_gnc_irls_fit', False):
+        from dataclasses import replace as _dc_replace
+        block = _dc_replace(block, enable_gnc_irls_fit=True)
     th = config.thresholds
     require_unique_square = config.require_unique_square_evidence
 
@@ -688,6 +733,22 @@ def run_perception_epoch(
     pts_cam = deproj["pts_cam_f32"]
     pts_tbl = deproj["pts_tbl_f32"]
     rgb_pts = deproj["rgb_u8"]
+    v34_bias_diag: dict[str, Any] = {}
+    v34_bias_comp = None
+    if bool(getattr(config, "enable_oblique_bias_comp", False)) and primary.role != "wrist" and T_tc is not None and primary.pose_frame_mode != "plane":
+        from .v34_research import ObliqueBiasCompensator
+        v34_bias_comp = ObliqueBiasCompensator()
+        m_bias = v34_bias_comp.fit_from_table_points(primary.role, pts_tbl)
+        if m_bias is not None:
+            pts_tbl = v34_bias_comp.compensate_points_pose(primary.role, pts_tbl)
+            v34_bias_diag = {
+                "role": primary.role,
+                "e_mm": round(m_bias.e * 1000.0, 3),
+                "rms_mm": round(m_bias.rms_m * 1000.0, 3),
+                "status": v34_bias_comp.status.get(primary.role, "active"),
+            }
+        else:
+            v34_bias_diag = {"role": primary.role, "status": v34_bias_comp.status.get(primary.role, "skipped")}
 
     if T_tc is None or primary.pose_frame_mode == "plane":
         fit = fit_table_plane_fast(pts_cam.astype(np.float64), rng_triples, config.plane_tolerance_m, config.min_plane_support)
@@ -1107,7 +1168,15 @@ def run_perception_epoch(
         third_img_ctx=third_data.img_ctx if third_data is not None else None,
         hm_grid=grid,
         label_map=label_map,
-        free_space=FreeSpaceMap(grid=grid, h_max=hm.h_max, stamp_ns=primary.stamp_ns),
+        free_space=(
+            _build_v34_free_space(
+                primary=primary, grid=grid, h_max=hm.h_max,
+                side=secondary, third=third if third_for_cuts else None,
+                config=config, bias_comp=v34_bias_comp,
+            )
+            if (bool(getattr(config, "enable_evidential_free_space", False)) or v34_bias_comp is not None)
+            else FreeSpaceMap(grid=grid, h_max=hm.h_max, stamp_ns=primary.stamp_ns)
+        ),
     )
     if temporal_cache is not None:
         if verifier_stats.get("vetoed", 0) > 0:
