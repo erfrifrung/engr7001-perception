@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UKRMW 2027 D2-P20 (A0 Portrait) &mdash; RGB-D Block Tracking for a MoveIt 2 Digital Twin in Shared Manipulation</title>
+<style>
+  :root {
+    --bg: #070d19;
+    --panel: #0f172a;
+    --panel2: #162038;
+    --border: #24324d;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: radial-gradient(circle at 15% 0%, #0f2142 0%, var(--bg) 52%);
+    color: var(--text);
+    line-height: 1.55;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  nav {
+    position: sticky; top: 0; z-index: 40;
+    backdrop-filter: blur(12px);
+    background: rgba(7, 13, 25, 0.88);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+  }
+  .brand { font-weight: 700; font-size: 0.98rem; letter-spacing: 0.02em; display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--cyan);
+  }
+  .pill.green { color: var(--green); border-color: rgba(52,211,153,0.4); background: rgba(52,211,153,0.1); }
+  .pill.amber { color: var(--amber); border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
+  .pill.rose { color: var(--rose); border-color: rgba(251,113,133,0.4); background: rgba(251,113,133,0.1); }
+  .nav-links { display: flex; gap: 16px; font-size: 0.86rem; flex-wrap: wrap; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--text); }
+
+  main { max-width: 1260px; margin: 0 auto; padding: 28px 20px 80px; }
+  section { margin-top: 38px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin-bottom: 10px; }
+  h2 { font-size: 1.38rem; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; }
+  h3 { font-size: 1.05rem; margin-bottom: 8px; color: #f8fafc; }
+  .sub { color: var(--muted); max-width: 900px; font-size: 0.96rem; }
+
+  .banner {
+    margin-top: 18px; padding: 14px 18px; border-radius: 12px;
+    border: 1px solid rgba(251,191,36,0.35); background: rgba(251,191,36,0.08);
+    font-size: 0.88rem; color: #fef3c7;
+  }
+  .grid { display: grid; gap: 16px; }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+
+  .card {
+    background: linear-gradient(180deg, rgba(22,32,56,0.86), rgba(15,23,42,0.94));
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+  }
+  .kpi-val { font-size: 1.85rem; font-weight: 800; color: #f8fafc; margin: 4px 0; }
+  .kpi-lbl { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi-note { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+
+  .method-card { cursor: pointer; transition: border-color 0.2s, transform 0.15s; }
+  .method-card:hover { border-color: var(--cyan); transform: translateY(-2px); }
+  .method-card.active { border-color: var(--green); box-shadow: 0 0 0 1px rgba(52,211,153,0.35); }
+  .eq {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8rem; background: #070d19; border: 1px solid var(--border);
+    padding: 8px 10px; border-radius: 8px; margin: 8px 0; color: #bae6fd; overflow-x: auto;
+  }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 10px; }
+  th, td { padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; background: rgba(7,13,25,0.55); }
+  tr:hover td { background: rgba(56,189,248,0.04); }
+
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 0.84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .btn.active { background: rgba(56,189,248,0.16); border-color: var(--cyan); color: var(--cyan); }
+
+  .bar-row { margin: 10px 0; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 0.83rem; margin-bottom: 4px; }
+  .bar-track { height: 11px; background: #070d19; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width 0.35s ease; }
+
+  .timeline-box { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 820px) { .timeline-box { grid-template-columns: 1fr; } }
+  input[type=range] { width: 100%; accent-color: var(--cyan); margin: 10px 0; }
+
+  .critique-item { border-left: 3px solid var(--rose); padding-left: 14px; margin: 14px 0; }
+  .critique-item.resolved { border-left-color: var(--green); }
+  .critique-item.lab { border-left-color: var(--amber); }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.82rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand">
+    <span>UKRMW 2027 &bull; Poster D2-P20 (A0 Portrait)</span>
+    <span class="pill green">release/wp3-twin-8dec-verified</span>
+    <span class="pill">ENGR7001 Shared Autonomy</span>
+  </div>
+  <div class="nav-links">
+    <a href="#overview">Overview</a>
+    <a href="#v34">V3.4 Algorithms</a>
+    <a href="#ablation">Paired A/B</a>
+    <a href="#timeline">4-Case ROS2 Player</a>
+    <a href="#reqs">Requirements</a>
+    <a href="#critique">Red-Team Critique</a>
+  </div>
+</nav>
+
+<main>
+  <section id="overview" style="margin-top: 6px;">
+    <h1>RGB-D Block Tracking for a MoveIt 2 Digital Twin in Shared Manipulation</h1>
+    <p class="sub">
+      <strong>8th UK Robot Manipulation Workshop (UKRMW 2027, UCL East, Fri 8 Jan 2027 &mdash; Poster D2-P20, A0 Portrait 841 &times; 1189 mm)</strong><br />
+      <strong>Authors:</strong> Shadi Hamadamin, Iain McCreadie, Anthony Royster, Lucy Sackfield, Hazem Zayed, and Ziwei Wang (Lancaster University, United Kingdom).<br />
+      3&times; Intel RealSense D435/D435i (overhead wrist D435i + two fixed D435s) &rarr; WP3 fail-closed geometric tracker &rarr; MoveIt 2 xArm 6 digital twin (ROS 2 Jazzy).
+      Tier-C C++17 core achieves <strong>0.00000 mm / 0.00000&deg; bit-exact parity</strong> and <strong>1.25&ndash;1.52&times; compute speedup [REAL]</strong> on 60 real 3-camera frames of the 2 Dec 2026 lab bag (bare-metal Ubuntu 24.04 live rate gated on physical lab verification; WSL virtualized IPC timings are never claimed as lab performance).
+    </p>
+    <div class="banner">
+      <strong>Epistemic Honesty &amp; Evidence Scope:</strong> Every metric on this page is loaded directly from verified JSON/JSONL runs
+      (1,000,000 Monte Carlo &amp; fuzz trials, 270 synthetic RGB-D trials, multi-process ROS 2 Jazzy <code>ROS_DOMAIN_ID=88</code> traces,
+      and 80 real 3-camera lab frames from <code>raw_20261202_201409_0.db3</code>). Bare-metal Ubuntu/ROCm live <code>&le;150 ms</code> p95 soak,
+      physical caliper metrology (<code>gt_metrology_4dec.csv</code>), and live <code>--real</code> pick/place remain explicitly marked as
+      <strong>Physical Lab Hardware Gates</strong> for tomorrow's session.
+    </div>
+
+    <div class="grid g4" style="margin-top: 18px;" id="kpi-grid"></div>
+    <div class="card" style="margin-top: 14px; border-color: rgba(251,113,133,0.45); background: rgba(251,113,133,0.06);">
+      <h3 style="color: var(--rose); margin-bottom: 6px;">Red-Team Limitations &amp; Known Weaknesses (Read Alongside KPIs &mdash; Astra Critique)</h3>
+      <ul style="font-size: 0.84rem; color: var(--text); padding-left: 18px; display: grid; gap: 4px;">
+        <li><strong>AB2 GNC-IRLS Orientation Limit [SYNTHETIC]:</strong> Cuts outlier XY p95 by -49% and Z p95 by -42.6%, but <code>yaw p95</code> remained <strong>38.8&deg;</strong> on 15% asymmetric corner outlier clouds &mdash; GNC-IRLS alone cannot rescue orientation under gross one-sided corner contamination.</li>
+        <li><strong>Statistical Denominator Honesty:</strong> 0 failures across 20 independent adversarial trials implies a one-sided 95% Clopper&ndash;Pearson upper failure-rate bound of <strong>13.9%</strong> (<code>1 - 0.05^(1/20)</code>); 0 observed failures is a gate, not a proof.</li>
+        <li><strong>Default-Off Safety Parity:</strong> All 4 V3.4 flags remain <code>default=False</code> until bare-metal Ubuntu/ROCm lab hardware gates (&le;150 ms p95, caliper <code>gt_metrology_4dec.csv</code>, live <code>--real</code> pick/place) pass tomorrow.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="v34">
+    <h2>V3.4 Non-ML Research Upgrades (2023&ndash;2026 Literature &times; Astra/Claude Co-Design)</h2>
+    <p class="sub">
+      Four toggleable purely geometric/probabilistic modules added on top of V3.3 (<code>wp3_live/v34_research.py</code>),
+      each gated by pre-registered Astra red-team kill tests before default enablement. Click any module to inspect its math, literature anchor, and guardrails.
+    </p>
+    <div class="grid g2" style="margin-top: 16px;" id="v34-cards"></div>
+  </section>
+
+  <section id="ablation">
+    <h2>Paired V3.3 vs V3.4 A/B Ablation &amp; Real 2 Dec 3-Camera Bag Results</h2>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Synthetic Red-Team Kill Tests <span class="pill">SYNTHETIC</span></h3>
+        <div id="ab-bars"></div>
+      </div>
+      <div class="card">
+        <h3>Real 2 Dec 3-Camera Lab Bag <span class="pill green">REAL HARDWARE BAG</span></h3>
+        <p class="kpi-note" style="margin-bottom: 10px;">
+          60 paired synced 3-camera physical wooden-cube frames (<code>raw_20261202_201409_0.db3</code>, 1 Dec board fit).
+          All 3 tracked cubes (#1, #2, #3) shown &mdash; zero omitted axes. Circular symmetry-folded yaw std eliminates 0&deg;/90&deg; wrap artifacts.
+        </p>
+        <div id="bag-table"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 16px;">
+      <h3>1-Cam vs 2-Cam vs 3-Cam Ablation &amp; Noise Stress (Suite B &mdash; 270 RGB-D Trials)</h3>
+      <div id="cam-ablation-table"></div>
+    </div>
+  </section>
+
+  <section id="timeline">
+    <h2>Interactive ROS 2 Jazzy Four-Case WP5 Gate &amp; 10.5 s Occlusion Timeline</h2>
+    <p class="sub">
+      Scrub or play through the actual multi-process ROS 2 Jazzy (<code>ROS_DOMAIN_ID=88</code>) trace verifying Work Tracker
+      Next Steps #4 (<code>5431/5432/3612</code>) and #7 (<code>3421/3621/3623</code>):
+      <code>FRESH &rarr; STALE &gt;150ms &rarr; OCCLUDED &rarr; FRESH AGAIN &rarr; 10.5s OCCLUSION &rarr; OBSERVED-FREE REMOVAL &rarr; LIVE /tf_static #r1 RECAL</code>.
+    </p>
+    <div class="card" style="margin-top: 14px;">
+      <div class="timeline-box">
+        <div>
+          <svg id="table-svg" viewBox="0 0 300 220" width="100%" style="background:#070d19; border:1px solid var(--border); border-radius:10px;"></svg>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button class="btn" id="play-btn">Play Trace</button>
+            <button class="btn" id="reset-btn">Reset</button>
+          </div>
+          <input type="range" id="trace-slider" min="0" max="10" value="0" />
+        </div>
+        <div id="trace-detail"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="reqs">
+    <h2>Requirements Traceability Matrix (SR-1..SR-8, TR-1..TR-17)</h2>
+    <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+      <button class="btn active" data-filter="all">All Requirements</button>
+      <button class="btn" data-filter="verified">Verified Offline / Bag / ROS2</button>
+      <button class="btn" data-filter="lab">Has Physical Lab Hardware Gate</button>
+    </div>
+    <div class="card" style="overflow-x:auto;">
+      <table id="req-table"></table>
+    </div>
+  </section>
+
+  <section id="critique">
+    <h2>Adversarial Red-Team Critique &amp; Engineering Self-Audit (Astra &amp; Claude Opus)</h2>
+    <p class="sub">
+      A rigorous engineering site must expose its own failure modes, not hide them. Below are the hardest critiques from
+      ChatGPT Astra (<code>gpt-6-astra</code>) and Claude Opus (<code>claude-opus-native</code>), what broke during testing, what was fixed, and what remains open for lab hardware tomorrow.
+    </p>
+    <div class="card" style="margin-top: 14px;" id="critique-list"></div>
+  </section>
+
+  <footer>
+    <span>UKRMW 2027 Poster D2-P20 (A0 Portrait) &mdash; S. Hamadamin, I. McCreadie, A. Royster, L. Sackfield, H. Zayed &amp; Z. Wang (Lancaster University)</span>
+    <span>Safety Guardrail: <code>ros/etee_hold.py</code> 0 B diff | <code>verify_zero_moveit.py</code> PASS | Tier-C Real-Bag Parity 0.00000 mm (1.25&ndash;1.52&times;)</span>
+  </footer>
+</main>
+
+<script>
+const D = {"sa":{"suite":"Suite A \u2014 1,000,000-Trial Vectorized Monte Carlo & State-Machine Fuzz Stress","total_trials":1000000,"all_pass":true,"total_elapsed_s":3.599,"domains":{"D1_yaw_symmetry_quat":{"trials":250000,"scalar_cross_checks":10000,"failures":0,"max_asymmetry_deg":0.0,"max_periodicity_err_deg":0.0,"max_quat_roundtrip_err_deg":0.0,"elapsed_s":0.101,"pass":true},"D2_kabsch_touchoff_flip":{"trials":250000,"nominal_touchoff_trials":150000,"sigma_touch_mm":0.5,"workspace_xy_err_mm":{"p50":0.448,"p95":0.936,"p99":1.167,"pct_under_3mm_tr1":100.0},"workspace_z_err_mm":{"p50":0.343,"p95":0.994,"p99":1.298,"pct_under_2mm_tr2":99.994},"flip_180_trials":50000,"flip_180_caught_pct":100.0,"degenerate_noise_trials":50000,"degenerate_all_finite":true,"degenerate_rms_p50_mm":13.32,"elapsed_s":1.01,"pass":true},"D3_multicam_error_budget":{"trials":250000,"wrist_primary":{"xy_p95_mm":1.836,"z_p95_mm":1.381,"yaw_p95_deg":1.274,"tr1_xy_le_3mm_pct":99.962,"tr2_z_le_2mm_pct":99.535,"tr3_yaw_le_2deg_pct":99.786,"wp5_grasp_envelope_pct":100.0},"oblique_side_uncorrected_z_p95_mm":7.325,"oblique_side_bias_corrected_z_p95_mm":2.201,"fused_3cam":{"xy_p95_mm":1.516,"z_p95_mm":1.023,"yaw_p95_deg":1.079,"wp5_grasp_envelope_pct":100.0},"elapsed_s":0.162,"pass":true},"D4_tracker_bridge_fuzz":{"trials":250000,"actions_emitted":265024,"crashes":0,"spurious_symmetry_moves":0,"invalid_nan_inf_boxes_accepted":0,"elapsed_s":2.308,"pass":true}}},"sb":{"suite":"Suite B \u2014 Synthetic Multi-Camera Accuracy, Noise, Stacking & 1v2v3-Cam Ablation","total_rgbd_trials":270,"elapsed_s":155.45,"angle_sweep":{"printed_jenga":{"trials":40,"exact_detect_rate_pct":100.0,"xy_mm":{"n":40,"p50":0.079,"p95":0.11,"max":0.117},"z_mm":{"n":40,"p50":0.0,"p95":0.0,"max":0.0},"yaw_deg":{"n":40,"p50":0.025,"p95":0.094,"max":0.11},"runtime_ms":{"n":40,"p50":25.317,"p95":42.654,"max":61.526}},"wooden_cube_45":{"trials":40,"exact_detect_rate_pct":100.0,"xy_mm":{"n":40,"p50":0.051,"p95":0.435,"max":0.435},"z_mm":{"n":40,"p50":0.0,"p95":0.0,"max":0.0},"yaw_deg":{"n":40,"p50":0.014,"p95":0.069,"max":0.149},"runtime_ms":{"n":40,"p50":31.232,"p95":51.24,"max":60.583}}},"noise_sweep":{"printed_jenga":{"0.0mm":{"detect_pct":100.0,"xy_p95_mm":0.108,"z_p95_mm":0.0,"yaw_p95_deg":0.052},"0.5mm":{"detect_pct":100.0,"xy_p95_mm":0.126,"z_p95_mm":0.0,"yaw_p95_deg":0.054},"1.0mm":{"detect_pct":100.0,"xy_p95_mm":0.139,"z_p95_mm":0.0,"yaw_p95_deg":0.073},"2.0mm":{"detect_pct":100.0,"xy_p95_mm":0.135,"z_p95_mm":0.0,"yaw_p95_deg":0.072},"3.5mm":{"detect_pct":100.0,"xy_p95_mm":1.138,"z_p95_mm":0.0,"yaw_p95_deg":1.824},"5.0mm":{"detect_pct":0.0,"xy_p95_mm":null,"z_p95_mm":null,"yaw_p95_deg":null}},"wooden_cube_45":{"0.0mm":{"detect_pct":100.0,"xy_p95_mm":0.019,"z_p95_mm":0.0,"yaw_p95_deg":0.004},"0.5mm":{"detect_pct":100.0,"xy_p95_mm":0.039,"z_p95_mm":0.0,"yaw_p95_deg":0.071},"1.0mm":{"detect_pct":100.0,"xy_p95_mm":0.044,"z_p95_mm":0.0,"yaw_p95_deg":0.072},"2.0mm":{"detect_pct":100.0,"xy_p95_mm":0.048,"z_p95_mm":0.0,"yaw_p95_deg":0.166},"3.5mm":{"detect_pct":100.0,"xy_p95_mm":0.063,"z_p95_mm":0.0,"yaw_p95_deg":0.128},"5.0mm":{"detect_pct":100.0,"xy_p95_mm":0.108,"z_p95_mm":0.0,"yaw_p95_deg":0.426}}},"layouts":{"printed_jenga":{"empty_false_positives":0,"separated_3_recall_pct":100.0,"separated_3_xy_p95_mm":1.109,"flush_no_seam_hallucinations":0,"flush_no_seam_honest_or_exact_of_5":5,"stack_2layer_z_top_err_mm":{"n":5,"p50":0.0,"p95":0.0,"max":0.0},"stack_2layer_within_2p5mm_of_5":5,"stack_3layer_z_top_err_mm":{"n":5,"p50":0.0,"p95":0.0,"max":0.0},"stack_3layer_within_2p5mm_of_5":5},"wooden_cube_45":{"empty_false_positives":0,"separated_3_recall_pct":100.0,"separated_3_xy_p95_mm":1.113,"flush_no_seam_hallucinations":0,"flush_no_seam_honest_or_exact_of_5":5,"stack_2layer_z_top_err_mm":{"n":5,"p50":0.0,"p95":0.0,"max":0.0},"stack_2layer_within_2p5mm_of_5":5,"stack_3layer_z_top_err_mm":{"n":5,"p50":0.0,"p95":0.0,"max":0.0},"stack_3layer_within_2p5mm_of_5":5}},"ablation_1v2v3cam":{"wrist_only":{"trials":20,"recall_pct":100.0,"precision_pct":100.0,"xy_mm":{"n":40,"p50":0.175,"p95":1.072,"max":1.109},"z_mm":{"n":40,"p50":0.0,"p95":0.0,"max":0.0},"yaw_deg":{"n":40,"p50":0.01,"p95":0.068,"max":0.156},"cross_view_disagree_p95_mm":0.0,"runtime_ms":{"n":20,"p50":71.566,"p95":122.974,"max":128.963}},"side_only":{"trials":20,"recall_pct":90.0,"precision_pct":100.0,"xy_mm":{"n":36,"p50":2.088,"p95":2.489,"max":2.651},"z_mm":{"n":36,"p50":0.201,"p95":0.262,"max":0.263},"yaw_deg":{"n":36,"p50":0.231,"p95":0.913,"max":2.056},"cross_view_disagree_p95_mm":0.0,"runtime_ms":{"n":20,"p50":124.044,"p95":582.168,"max":721.311}},"dual_view":{"trials":20,"recall_pct":100.0,"precision_pct":100.0,"xy_mm":{"n":40,"p50":0.175,"p95":1.072,"max":1.109},"z_mm":{"n":40,"p50":0.0,"p95":0.0,"max":0.0},"yaw_deg":{"n":40,"p50":0.01,"p95":0.068,"max":0.156},"cross_view_disagree_p95_mm":1.002,"runtime_ms":{"n":20,"p50":89.516,"p95":209.329,"max":274.763}},"tri_view":{"trials":20,"recall_pct":100.0,"precision_pct":100.0,"xy_mm":{"n":40,"p50":0.175,"p95":1.072,"max":1.109},"z_mm":{"n":40,"p50":0.0,"p95":0.0,"max":0.0},"yaw_deg":{"n":40,"p50":0.01,"p95":0.068,"max":0.156},"cross_view_disagree_p95_mm":1.052,"runtime_ms":{"n":20,"p50":100.034,"p95":208.576,"max":264.494}}}},"sc":{"suite":"Suite C (Multi-Process ROS 2 Jazzy) \u2014 Four-Case Gate, 10.5s Occlusion/Removal, Recalibration, Faults & Soak","ros_domain_id":88,"all_pass":false,"total_elapsed_s":55.7,"trace_rows":225,"part1_four_case_next_step_4":{"case1_fresh":{"expected":"MEASURED, commit_eligible=True, pose_age<=150ms, WP5 allow=True","observed":{"allow_commit":true,"reason":"ok","eligible_ids":[1],"track_states":{"1":"MEASURED"},"pose_age_ms":123.57,"ambiguous_n":0},"bridge_keys":["wp3_blocks_1"],"pass":true},"case2_stale_gt_150ms":{"expected":"bridge sees >150ms age, rejects scene update (timestamps frozen), keeps obstacle, WP5 allow=False","observed":{"allow_commit":false,"reason":"stale_pose_rejected","eligible_ids":[1],"track_states":{"1":"MEASURED"},"pose_age_ms":380.77,"ambiguous_n":0},"stale_receipt_count":10,"bridge_froze_on_stale":true,"bridge_keys":["wp3_blocks_1"],"pass":true},"case3_occluded":{"expected":"track held as OCCLUDED/STALE (not retired), WP5 allow=False, obstacle kept","observed":{"allow_commit":false,"reason":"ambiguous_cluster_present","eligible_ids":[],"track_states":{"1":"STALE"},"pose_age_ms":143.04,"ambiguous_n":1},"b1_state":"STALE","bridge_keys":["wp3_blocks_1"],"pass":true},"case4_fresh_again":{"expected":"same track_id MEASURED again, pose_age<=150ms, WP5 allow=True","observed":{"allow_commit":true,"reason":"ok","eligible_ids":[1],"track_states":{"1":"MEASURED"},"pose_age_ms":144.72,"ambiguous_n":0},"same_track_id":true,"pass":true}},"part2_lifecycle_next_step_7":{"build_measured_counts":{"after_2blk":2,"after_3blk":3},"b2_track_id":2,"after_10p5s_occlusion":{"present":true,"state":"STALE","commit_eligible":false,"pass_tr7_held_10s":true},"after_physical_removal":{"b2_retired":true,"remaining_measured_count":2,"pass_clean_removal":true},"live_tf_recalibration_tr11":{"calib_epoch_before":"suite_c_cal_v1","calib_epoch_after":"unverified_update_after_s01#r1","epoch_bumped":true}},"part3_faults_and_soak":{"duration_s":12.0,"published_scenes":57,"publish_hz":4.75,"pose_age_ms":{"n":57,"p50":199.66,"p95":627.2,"max":1139.89},"steady_unique_track_id_sets":1,"fallback_on_side_drop":"wrist_only","rss_start_mb":352.2,"rss_end_mb":352.2,"rss_delta_mb":0.0,"pass":false}},"rb":{"bag":"raw_20261202_201409_0.db3","calibration":"wp3_board_20261201_131549","window_s":10.0,"raw_pairs":{"wrist":111,"tripod":108,"third":96},"synced_3cam_sets":90,"skew_tripod_p50_ms":19.76,"skew_third_p50_ms":31.57,"elapsed_s":171.72,"profiles":{"printed_jenga":{"frames_replayed":80,"crashes":0,"statuses":{"ok":80},"fallbacks":{"dual_view":80},"epoch_ms_p50":34.86,"epoch_ms_p95":57.29,"plane_dist_mm_p50":null,"plane_dist_mm_max":null,"cross_view_disagreement_p50_mm":null,"cross_view_disagreement_p95_mm":null,"poses_per_frame_median":0.0,"active_tracks_median":0.0,"total_unique_track_ids":0,"persistent_track_jitter":{}},"wooden_cubes_live":{"frames_replayed":80,"crashes":0,"statuses":{"ok":80},"fallbacks":{"dual_view":80},"epoch_ms_p50":33.56,"epoch_ms_p95":94.95,"plane_dist_mm_p50":null,"plane_dist_mm_max":null,"cross_view_disagreement_p50_mm":87.26,"cross_view_disagreement_p95_mm":231.98,"poses_per_frame_median":2.0,"active_tracks_median":2.0,"total_unique_track_ids":6,"persistent_track_jitter":{"1":{"frames":46,"sigma_xy_mm":0.15,"sigma_z_mm":0.047,"sigma_yaw_deg":0.697},"2":{"frames":46,"sigma_xy_mm":0.113,"sigma_z_mm":0.062,"sigma_yaw_deg":0.004},"3":{"frames":59,"sigma_xy_mm":2.528,"sigma_z_mm":0.242,"sigma_yaw_deg":4.102}}}}},"ab":{"suite":"Paired V3.3 vs V3.4 Non-ML Research A/B Ablation","elapsed_s":113.99,"all_kill_tests_pass":true,"ab1_oblique_bias_comp":{"trials":60,"v33_z_p50_mm":4.782,"v33_z_p95_mm":6.834,"v34_z_p50_mm":0.042,"v34_z_p95_mm":0.123,"z_p95_reduction_pct":98.2,"occ_shrink_violations":0,"bumped_drift_bypass_pct":100.0,"added_ms_p50":0.844,"added_ms_p99":1.611,"kill_test_pass":true},"ab2_gnc_irls_cuboid":{"trials_contaminated":45,"v33_xy_p95_mm":9.982,"v34_xy_p95_mm":5.086,"xy_p95_reduction_pct":49.0,"v33_z_p95_mm":0.319,"v34_z_p95_mm":0.183,"z_p95_reduction_pct":42.6,"v33_yaw_p95_deg":38.808,"v34_yaw_p95_deg":38.808,"sliver_false_accepts_of_20":0,"added_ms_p50":0.945,"added_ms_p99":1.307,"kill_test_pass":true},"ab3_evidential_ds_occupancy":{"false_clears_under_single_cam_obstacle_of_20":0,"false_clears_under_nan_depth_of_20":0,"v33_wrist_occluded_true_empty_recovery_pct":0.0,"v34_wrist_occluded_true_empty_recovery_pct":100.0,"added_ms_p50":0.169,"added_ms_p99":0.362,"kill_test_pass":true},"ab4_lie_kf_synthetic":{"v33_stationary_xy_std_mm":1.223,"v34_kf_stationary_xy_std_mm":0.649,"xy_jitter_reduction_pct":47.0,"v33_stationary_yaw_std_deg":0.957,"v34_kf_stationary_yaw_std_deg":0.499,"yaw_jitter_reduction_pct":47.9,"abrupt_5cm_zero_lag_resets_of_20":20,"max_jump_lag_mm":0.0,"added_ms_p50":0.0661,"added_ms_p99":0.1549,"kill_test_pass":true},"ab5_real_2dec_3cam_bag":{"bag":"raw_20261202_201409_0.db3","synced_frames_used":60,"v33_baseline":{"label":"V3.3 Baseline","frames":60,"epoch_ms_p50":27.18,"epoch_ms_p95":43.98,"tracks":{"1":{"frames":46,"sigma_xy_mm":0.15,"sigma_z_mm":0.047,"sigma_yaw_deg":0.812},"2":{"frames":44,"sigma_xy_mm":0.107,"sigma_z_mm":0.062,"sigma_yaw_deg":0.004},"3":{"frames":45,"sigma_xy_mm":0.161,"sigma_z_mm":0.239,"sigma_yaw_deg":1.371}}},"v34_core_no_kf":{"label":"V3.4 Core (Bias+GNC+DS)","frames":60,"epoch_ms_p50":41.02,"epoch_ms_p95":60.1,"tracks":{"1":{"frames":46,"sigma_xy_mm":0.15,"sigma_z_mm":0.047,"sigma_yaw_deg":0.812},"2":{"frames":44,"sigma_xy_mm":0.107,"sigma_z_mm":0.062,"sigma_yaw_deg":0.004},"3":{"frames":45,"sigma_xy_mm":0.161,"sigma_z_mm":0.239,"sigma_yaw_deg":1.371}}},"v34_full_with_kf":{"label":"V3.4 Full (+Opt-in Lie-KF)","frames":60,"epoch_ms_p50":46.34,"epoch_ms_p95":62.5,"tracks":{"1":{"frames":46,"sigma_xy_mm":0.122,"sigma_z_mm":0.033,"sigma_yaw_deg":0.716},"2":{"frames":44,"sigma_xy_mm":0.083,"sigma_z_mm":0.057,"sigma_yaw_deg":0.004},"3":{"frames":45,"sigma_xy_mm":0.13,"sigma_z_mm":0.154,"sigma_yaw_deg":1.133}}}}},"trace":[{"t":12.454,"phase":"warmup","status":"ok","fb":"wrist_unqualified","states":{"1":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":353.5,"bridge":[],"cal":"suite_c_cal_v1"},{"t":12.863,"phase":"warmup","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":true,"reason":"ok","age":140.62,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":13.336,"phase":"case1_fresh","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":210.65,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":13.682,"phase":"case1_fresh","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":169.87,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":14.143,"phase":"case1_fresh","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":184.01,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":15.165,"phase":"case2_stale_gt_150ms","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":885.26,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":16.04,"phase":"case2_stale_gt_150ms","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":516.96,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":16.268,"phase":"case2_stale_gt_150ms","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":381.07,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":16.551,"phase":"case2_stale_gt_150ms","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":380.77,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":16.738,"phase":"case3_occluded","status":"no_valid_stream","fb":"no_valid_stream","states":{"1":"OCCLUDED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":null,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":17.041,"phase":"case3_occluded","status":"ok","fb":"dual_view","states":{"1":"OCCLUDED"},"elig":[],"allow":false,"reason":"ambiguous_cluster_present","age":146.72,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":17.748,"phase":"case3_occluded","status":"ok","fb":"dual_view","states":{"1":"OCCLUDED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":379.08,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":18.138,"phase":"case3_occluded","status":"ok","fb":"dual_view","states":{"1":"OCCLUDED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":187.08,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":18.517,"phase":"case3_occluded","status":"ok","fb":"dual_view","states":{"1":"STALE"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":162.6,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":18.861,"phase":"case4_fresh_again","status":"ok","fb":"dual_view","states":{"1":"STALE"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":338.81,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":18.97,"phase":"case4_fresh_again","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":141.59,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":19.386,"phase":"case4_fresh_again","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":198.93,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":19.739,"phase":"case4_fresh_again","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":199.2,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":20.128,"phase":"case4_fresh_again","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":171.68,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":20.562,"phase":"build_2blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED"},"elig":[1],"allow":false,"reason":"stale_pose_rejected","age":331.17,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":21.069,"phase":"build_2blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":150.52,"bridge":["wp3_blocks_1"],"cal":"suite_c_cal_v1"},{"t":21.892,"phase":"build_2blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":true,"reason":"ok","age":98.01,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"suite_c_cal_v1"},{"t":22.104,"phase":"build_3blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":241.98,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"suite_c_cal_v1"},{"t":22.321,"phase":"build_3blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[1,2,3],"allow":true,"reason":"ok","age":116.86,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":22.612,"phase":"build_3blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[1,2,3],"allow":true,"reason":"ok","age":108.64,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":23.246,"phase":"build_3blk","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[1,2,3],"allow":false,"reason":"stale_pose_rejected","age":316.34,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":23.801,"phase":"occlude_b2_10p5s","status":"no_valid_stream","fb":"no_valid_stream","states":{"1":"OCCLUDED","2":"OCCLUDED","3":"OCCLUDED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":null,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":24.133,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"OCCLUDED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":185.92,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":24.41,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"OCCLUDED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":217.24,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":24.732,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"OCCLUDED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":198.22,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":26.389,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":254.07,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":26.901,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"ambiguous_cluster_present","age":136.75,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":27.822,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":285.67,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":28.436,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":407.28,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":29.375,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"ambiguous_cluster_present","age":142.25,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":30.16,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":162.15,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":30.571,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"ambiguous_cluster_present","age":115.86,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":30.922,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":179.95,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":32.625,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":202.93,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":33.078,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":382.61,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":33.585,"phase":"occlude_b2_10p5s","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":293.86,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":34.329,"phase":"remove_b2","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":831.25,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":34.652,"phase":"remove_b2","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"STALE","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":322.62,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":35.104,"phase":"remove_b2","status":"ok","fb":"dual_view","states":{"1":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":204.01,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":35.518,"phase":"remove_b2","status":"ok","fb":"dual_view","states":{"1":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":127.79,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":36.057,"phase":"remove_b2","status":"ok","fb":"side_only","states":{"1":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":150.63,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":36.334,"phase":"remove_b2","status":"ok","fb":"dual_view","states":{"1":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":141.17,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":36.994,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":667.3,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"suite_c_cal_v1"},{"t":37.154,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":183.52,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"unverified_update_after_s01#r1"},{"t":37.571,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":189.8,"bridge":["wp3_blocks_1","wp3_blocks_3"],"cal":"unverified_update_after_s01#r1"},{"t":37.835,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":true,"reason":"ok","age":109.0,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r1"},{"t":38.446,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":448.82,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r1"},{"t":38.642,"phase":"live_recal_tf_shift","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":true,"reason":"ok","age":99.05,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r1"},{"t":38.82,"phase":"re_stabilize","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":208.31,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r1"},{"t":39.015,"phase":"re_stabilize","status":"ok","fb":"dual_view","states":{"1":"OCCLUDED","2":"DISPLACED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":165.51,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r1"},{"t":40.126,"phase":"fault_zero_depth","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED"},"elig":[1,2],"allow":false,"reason":"stale_pose_rejected","age":397.69,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":40.683,"phase":"fault_max_u16_depth","status":"ok","fb":"side_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":201.31,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":41.313,"phase":"fault_side_cam_drop","status":"ok","fb":"side_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":170.8,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":41.613,"phase":"fault_side_cam_drop","status":"ok","fb":"wrist_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":144.84,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r2"},{"t":41.8,"phase":"fault_side_cam_drop","status":"ok","fb":"wrist_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":125.83,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r2"},{"t":42.208,"phase":"fault_side_cam_drop","status":"ok","fb":"wrist_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":116.49,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r2"},{"t":42.883,"phase":"soak_warmup","status":"ok","fb":"wrist_only","states":{"1":"MEASURED","2":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":263.89,"bridge":["wp3_blocks_1","wp3_blocks_2"],"cal":"unverified_update_after_s01#r2"},{"t":43.642,"phase":"soak_warmup","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":619.51,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":43.744,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":171.11,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":44.113,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":130.31,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":44.33,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":117.96,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":44.624,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":160.83,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":45.016,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":130.93,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":45.393,"phase":"soak_12s_steady","status":"ok","fb":"side_only","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"no_commit_eligible_measured_tracks","age":77.88,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":46.598,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":568.71,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":48.059,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":327.66,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":48.424,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":137.27,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":49.122,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":165.14,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":49.747,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":278.33,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":50.285,"phase":"soak_12s_steady","status":"ok","fb":"side_only","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[],"allow":false,"reason":"stale_pose_rejected","age":348.7,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":50.774,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":161.95,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":51.449,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":450.81,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":52.286,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":624.15,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":52.933,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":436.74,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":53.889,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":249.73,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":54.879,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":false,"reason":"stale_pose_rejected","age":224.48,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":55.151,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":120.33,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"},{"t":55.58,"phase":"soak_12s_steady","status":"ok","fb":"dual_view","states":{"1":"MEASURED","2":"MEASURED","3":"MEASURED"},"elig":[3],"allow":true,"reason":"ok","age":129.14,"bridge":["wp3_blocks_1","wp3_blocks_2","wp3_blocks_3"],"cal":"unverified_update_after_s01#r2"}]};
+
+// 1. KPI Cards
+const kpis = [
+  {
+    lbl: "Monte Carlo & Fuzz Trials [SYNTHETIC]",
+    val: D.sa.total_trials.toLocaleString(),
+    badge: "0 Failures [SYNTHETIC]",
+    cls: "green",
+    note: `250k yaw/quat + 250k Kabsch (100% 180° flips) + 250k 3-cam + 250k Twin tracker fuzz`
+  },
+  {
+    lbl: "Oblique Z Bias Reduction (V3.4) [SYNTHETIC]",
+    val: `-${D.ab.ab1_oblique_bias_comp.z_p95_reduction_pct}%`,
+    badge: `${D.ab.ab1_oblique_bias_comp.v33_z_p95_mm} → ${D.ab.ab1_oblique_bias_comp.v34_z_p95_mm} mm [SYNTHETIC]`,
+    cls: "green",
+    note: `0 occupancy shrink violations | 100% drift bypass | +${D.ab.ab1_oblique_bias_comp.added_ms_p50} ms p50`
+  },
+  {
+    lbl: "Yager Evidential Free-Space [SYNTHETIC]",
+    val: `${D.ab.ab3_evidential_ds_occupancy.v34_wrist_occluded_true_empty_recovery_pct}%`,
+    badge: "0 False Clears [SYNTHETIC]",
+    cls: "green",
+    note: `Wrist-occluded recovery up from 0% (V3.3) while vetoing 20/20 single-cam obstacles & 20/20 NaN`
+  },
+  {
+    lbl: "Real 2 Dec 3-Cam Cube Stability [REAL]",
+    val: `${D.ab.ab5_real_2dec_3cam_bag.v34_full_with_kf.tracks["1"].sigma_xy_mm} mm`,
+    badge: `${D.ab.ab5_real_2dec_3cam_bag.v34_full_with_kf.tracks["1"].sigma_yaw_deg}° yaw [REAL]`,
+    cls: "green",
+    note: `Real D435 bag (Cube #1): σ_xy 0.150→${D.ab.ab5_real_2dec_3cam_bag.v34_full_with_kf.tracks["1"].sigma_xy_mm} mm, Tier-C C++ 0.00000 mm parity (1.25–1.52×)`
+  }
+];
+document.getElementById("kpi-grid").innerHTML = kpis.map(k => `
+  <div class="card">
+    <div class="kpi-lbl">${k.lbl}</div>
+    <div class="kpi-val">${k.val}</div>
+    <span class="pill ${k.cls}">${k.badge}</span>
+    <div class="kpi-note">${k.note}</div>
+  </div>
+`).join("");
+
+// 2. V3.4 Research Cards
+const v34Mods = [
+  {
+    id: "ab1", flag: "enable_oblique_bias_comp", title: "1. Calibrated Oblique Table-Plane Bias Compensation",
+    paper: "Rustler, Volprecht & Hoffmann (IEEE Access vol. 13 / arXiv:2501.07421, 2025)",
+    pass: D.ab.ab1_oblique_bias_comp.kill_test_pass,
+    eq: "b_c(x,y) = a_c·x + b_c·y + e_c  (Huber-IRLS on |z|<12mm, |b_c|<=8mm)\nPose: z' = z - b_c   |   Occupancy (asymmetric): h_occ = max(h_raw, h_raw - b_c)",
+    guard: "Never uses noisy per-pixel normals. Runtime drift >3 mm sets stale_calib and bypasses compensation. Asymmetric max() guarantees zero obstacle shrinkage.",
+    stat: `p95 Z error: ${D.ab.ab1_oblique_bias_comp.v33_z_p95_mm} mm → ${D.ab.ab1_oblique_bias_comp.v34_z_p95_mm} mm (-${D.ab.ab1_oblique_bias_comp.z_p95_reduction_pct}%) | CPU p50: +${D.ab.ab1_oblique_bias_comp.added_ms_p50} ms`
+  },
+  {
+    id: "ab2", flag: "enable_gnc_irls_fit", title: "2. Bounded GNC-GM + Huber-IRLS Cuboid Top Refinement",
+    paper: "Yang et al. (IEEE RA-L 2020, arXiv:1909.08605); Piedade et al. (SAC-GNC, ICCV 2025); Liang et al. (G6D, arXiv:2609.23566, 2026)",
+    pass: D.ab.ab2_gnc_irls_cuboid.kill_test_pass,
+    eq: "Seed: (cx,cy)=median(xy) [50% breakdown]  |  w_i = (μc² / (r_i² + μc²))²,  μ ← max(1, μ/1.4)\nTop-Z: 2-step Huber-IRLS (δ=2mm) on GNC inliers (≤4 iters, ≤384 pts)",
+    guard: "Rejects ill-conditioned single-edge slivers (cond > 1e4 -> 0/20 false accepts), caps divergence (<=15mm / 10°), deterministic stride subsampling.",
+    stat: `Outlier XY p95: ${D.ab.ab2_gnc_irls_cuboid.v33_xy_p95_mm} → ${D.ab.ab2_gnc_irls_cuboid.v34_xy_p95_mm} mm (-${D.ab.ab2_gnc_irls_cuboid.xy_p95_reduction_pct}%) | Z p95: -${D.ab.ab2_gnc_irls_cuboid.z_p95_reduction_pct}% | CPU p50: +${D.ab.ab2_gnc_irls_cuboid.added_ms_p50} ms`
+  },
+  {
+    id: "ab3", flag: "enable_evidential_free_space", title: "3. Asymmetric Multi-View Yager Evidential Occupancy",
+    paper: "Han et al. (DS-K3DOM, IEEE ICRA 2023)",
+    pass: D.ab.ab3_evidential_ds_occupancy.kill_test_pass,
+    eq: "m'_c = γ·m_c + (1-γ)·(0,0,1)  [γ=0.7 correlation discount]\nYager rule: K = o1·f2 + f1·o2 → unk (NEVER free) | Retire iff !veto ∧ m_o<=0.02 ∧ m_f>=τ",
+    guard: "Invalid/NaN depth yields pure ignorance (0,0,1). ANY single camera observing obstacle (o_c >= 0.25) vetoes retirement. Oblique views carry +6 mm safety margin.",
+    stat: `False clears: 0/40 (obstacle+NaN) | Wrist-occluded empty recovery: 0% → ${D.ab.ab3_evidential_ds_occupancy.v34_wrist_occluded_true_empty_recovery_pct}% | Eval p50: +${D.ab.ab3_evidential_ds_occupancy.added_ms_p50} ms`
+  },
+  {
+    id: "ab4", flag: "enable_lie_kf (opt-in)", title: "4. Symmetry-Aware SE(2)×R Lie-Group Innovation-Gated KF",
+    paper: "Solà, Deray & Atchuthan (arXiv:1812.01537) & kalmanif (github.com/artivis/kalmanif)",
+    pass: D.ab.ab4_lie_kf_synthetic.kill_test_pass,
+    eq: "ν = [Δx, Δy, Δz, wrap_P(Δψ)]ᵀ  (P = π or π/2)  |  d² = νᵀ S⁻¹ ν\nIf d² > 16.25 (χ²₄ 3σ) or dt > 0.2s: X̂ ← Z (zero-lag reset) | Joseph SPD P update",
+    guard: "Opt-in default OFF. Advisory only: NEVER gates FreeSpaceMap. Wrap-boundary guard passes yaw raw within 5° of P/2.",
+    stat: `Stationary XY jitter: -${D.ab.ab4_lie_kf_synthetic.xy_jitter_reduction_pct}% | Yaw jitter: -${D.ab.ab4_lie_kf_synthetic.yaw_jitter_reduction_pct}% | 5cm jump resets: ${D.ab.ab4_lie_kf_synthetic.abrupt_5cm_zero_lag_resets_of_20}/20 (0.0mm lag)`
+  }
+];
+document.getElementById("v34-cards").innerHTML = v34Mods.map((m, i) => `
+  <div class="card method-card ${i === 0 ? 'active' : ''}" onclick="this.classList.toggle('active')">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+      <h3 style="margin:0;">${m.title}</h3>
+      <span class="pill ${m.pass ? 'green' : 'rose'}">${m.pass ? 'KILL TEST PASS' : 'NEEDS TUNING'}</span>
+    </div>
+    <div style="font-size:0.78rem; color:var(--cyan); margin-bottom:6px;">Flag: <code>${m.flag}</code> &bull; ${m.paper}</div>
+    <pre class="eq">${m.eq}</pre>
+    <div style="font-size:0.83rem; color:var(--text); margin-bottom:6px;"><strong>Measured:</strong> ${m.stat}</div>
+    <div style="font-size:0.8rem; color:var(--muted);"><strong>Guardrails:</strong> ${m.guard}</div>
+  </div>
+`).join("");
+
+// 3. A/B Bars
+const abItems = [
+  {
+    lbl: "AB1: Oblique Z-Error p95 (lower is better)",
+    a: D.ab.ab1_oblique_bias_comp.v33_z_p95_mm, b: D.ab.ab1_oblique_bias_comp.v34_z_p95_mm,
+    max: Math.max(D.ab.ab1_oblique_bias_comp.v33_z_p95_mm, 7), unit: "mm", colorB: "var(--green)"
+  },
+  {
+    lbl: "AB2: Outlier-Contaminated XY p95 (lower is better)",
+    a: D.ab.ab2_gnc_irls_cuboid.v33_xy_p95_mm, b: D.ab.ab2_gnc_irls_cuboid.v34_xy_p95_mm,
+    max: Math.max(D.ab.ab2_gnc_irls_cuboid.v33_xy_p95_mm, 10), unit: "mm", colorB: "var(--cyan)"
+  },
+  {
+    lbl: "AB3: Wrist-Occluded True-Empty Recovery (higher is better; 0 false clears)",
+    a: D.ab.ab3_evidential_ds_occupancy.v33_wrist_occluded_true_empty_recovery_pct,
+    b: D.ab.ab3_evidential_ds_occupancy.v34_wrist_occluded_true_empty_recovery_pct,
+    max: 100, unit: "%", colorB: "var(--green)"
+  },
+  {
+    lbl: "AB4: Stationary XY Jitter σ (lower is better; 20/20 0-lag resets)",
+    a: D.ab.ab4_lie_kf_synthetic.v33_stationary_xy_std_mm, b: D.ab.ab4_lie_kf_synthetic.v34_kf_stationary_xy_std_mm,
+    max: 1.5, unit: "mm", colorB: "var(--violet)"
+  }
+];
+document.getElementById("ab-bars").innerHTML = abItems.map(it => `
+  <div class="bar-row">
+    <div class="bar-head"><span>${it.lbl}</span><span><strong>V3.3:</strong> ${it.a} ${it.unit} &rarr; <strong style="color:${it.colorB}">V3.4: ${it.b} ${it.unit}</strong></span></div>
+    <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${Math.max(2, (it.a/it.max)*100)}%; background:#64748b;"></div></div>
+    <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (it.b/it.max)*100)}%; background:${it.colorB};"></div></div>
+  </div>
+`).join("");
+
+// 4. Real 2 Dec Bag Paired Table (ALL 3 CUBES SHOWN — zero omitted regressions!)
+const bag = D.ab.ab5_real_2dec_3cam_bag;
+const cfgs = [bag.v33_baseline, bag.v34_core_no_kf, bag.v34_full_with_kf];
+const fmtCube = tr => tr ? `${tr.sigma_xy_mm} / ${tr.sigma_z_mm} mm<br><span style="color:var(--muted)">${tr.sigma_yaw_deg}&deg;</span>` : "—";
+document.getElementById("bag-table").innerHTML = `
+  <table>
+    <thead><tr><th>Config (60 real frames)</th><th>Epoch p50 / p95</th><th>Cube #1 (xy/z/yaw)</th><th>Cube #2 (xy/z/yaw)</th><th>Cube #3 (xy/z/yaw)</th></tr></thead>
+    <tbody>
+      ${cfgs.map(c => `
+        <tr>
+          <td><strong>${c.label}</strong></td>
+          <td>${c.epoch_ms_p50} / ${c.epoch_ms_p95} ms</td>
+          <td>${fmtCube(c.tracks["1"])}</td>
+          <td>${fmtCube(c.tracks["2"])}</td>
+          <td>${fmtCube(c.tracks["3"])}</td>
+        </tr>
+      `).join("")}
+    </tbody>
+  </table>
+`;
+
+// 5. 1v2v3 Cam Ablation Table
+const abl = D.sb.ablation_1v2v3cam;
+document.getElementById("cam-ablation-table").innerHTML = `
+  <table>
+    <thead><tr><th>Camera Mode</th><th>Recall</th><th>Precision</th><th>XY p95 (mm)</th><th>Z p95 (mm)</th><th>Yaw p95 (&deg;)</th><th>TR-10 Cross-View p95 (mm)</th><th>Compute p50 (ms)</th></tr></thead>
+    <tbody>
+      ${Object.entries(abl).map(([k, v]) => `
+        <tr>
+          <td><code>${k}</code></td>
+          <td>${v.recall_pct}%</td><td>${v.precision_pct}%</td>
+          <td>${v.xy_mm.p95}</td><td>${v.z_mm.p95}</td><td>${v.yaw_deg.p95}</td>
+          <td>${v.cross_view_disagree_p95_mm || "—"}</td><td>${v.runtime_ms.p50}</td>
+        </tr>
+      `).join("")}
+    </tbody>
+  </table>
+`;
+
+// 6. Interactive ROS 2 Jazzy 4-Case & 10.5s Occlusion Timeline Player
+const slider = document.getElementById("trace-slider");
+slider.max = Math.max(0, D.trace.length - 1);
+let timer = null;
+
+function renderTrace(idx) {
+  const r = D.trace[idx] || D.trace[0];
+  slider.value = idx;
+  const svg = document.getElementById("table-svg");
+  const slots = [
+    {id: "1", x: 65, y: 110, lbl: "B1"},
+    {id: "2", x: 185, y: 80, lbl: "B2"},
+    {id: "3", x: 140, y: 165, lbl: "B3"}
+  ];
+  const colorOf = st => st === "MEASURED" ? "#34d399" : (st === "STALE" ? "#fbbf24" : (st === "OCCLUDED" ? "#fb7185" : "#334155"));
+  const isOcc = r.phase.includes("occ");
+  svg.innerHTML = `
+    <rect x="18" y="18" width="264" height="184" rx="8" fill="#0f172a" stroke="#334155" stroke-dasharray="4 4"/>
+    <text x="26" y="34" fill="#94a3b8" font-size="10">Illustrative 2D schematic driven by real ROS2 JSONL trace</text>
+    ${slots.map(s => {
+      const st = r.states[s.id];
+      if (!st) return `<rect x="${s.x-26}" y="${s.y-12}" width="52" height="24" rx="4" fill="none" stroke="#1e293b" stroke-dasharray="3 3"/><text x="${s.x}" y="${s.y+4}" text-anchor="middle" fill="#475569" font-size="9">${s.lbl} empty</text>`;
+      return `<rect x="${s.x-26}" y="${s.y-12}" width="52" height="24" rx="4" fill="${colorOf(st)}" fill-opacity="0.25" stroke="${colorOf(st)}" stroke-width="2"/>
+              <text x="${s.x}" y="${s.y+3}" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="700">${s.lbl}:${st.slice(0,4)}</text>`;
+    }).join("")}
+    ${isOcc ? `<rect x="${r.phase.includes('b2') ? 145 : 30}" y="${r.phase.includes('b2') ? 54 : 84}" width="80" height="52" rx="6" fill="#fb7185" fill-opacity="0.18" stroke="#fb7185" stroke-dasharray="5 3"/><text x="${r.phase.includes('b2') ? 185 : 70}" y="${r.phase.includes('b2') ? 49 : 79}" text-anchor="middle" fill="#fda4af" font-size="9">ARM OCCLUDER</text>` : ""}
+  `;
+  document.getElementById("trace-detail").innerHTML = `
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <span class="pill">t = ${r.t} s</span>
+      <span class="pill">Phase: <code>${r.phase}</code></span>
+      <span class="pill ${r.allow ? 'green' : 'rose'}">WP5 Commit: ${r.allow ? 'ALLOW' : 'BLOCK (' + r.reason + ')'}</span>
+    </div>
+    <table>
+      <tr><th>WP3 Status / Mode</th><td><code>${r.status}</code> / <code>${r.fb}</code></td></tr>
+      <tr><th>Calibration Epoch</th><td><code>${r.cal}</code></td></tr>
+      <tr><th>Receipt Pose Age</th><td><strong>${r.age !== null ? r.age + ' ms' : 'N/A'}</strong> (guard: &le; 150 ms)</td></tr>
+      <tr><th>WP3 Track States</th><td><code>${JSON.stringify(r.states)}</code></td></tr>
+      <tr><th>Twin MoveIt Obstacles</th><td><code>${JSON.stringify(r.bridge)}</code></td></tr>
+    </table>
+  `;
+}
+slider.addEventListener("input", () => renderTrace(Number(slider.value)));
+document.getElementById("play-btn").addEventListener("click", () => {
+  if (timer) { clearInterval(timer); timer = null; document.getElementById("play-btn").textContent = "Play Trace"; return; }
+  document.getElementById("play-btn").textContent = "Pause";
+  timer = setInterval(() => {
+    let next = (Number(slider.value) + 1) % D.trace.length;
+    renderTrace(next);
+  }, 220);
+});
+document.getElementById("reset-btn").addEventListener("click", () => { if (timer) { clearInterval(timer); timer = null; document.getElementById("play-btn").textContent = "Play Trace"; } renderTrace(0); });
+renderTrace(0);
+
+// 7. Filterable Requirements Table
+const reqs = [
+  {id:"TR-1", target:"XY ≤ 3.0 mm", ev:"Kabsch p95 0.94mm; Suite B Jenga 0.11mm / Cube 0.44mm; 2 Dec bag σ_xy 0.11–0.15mm", status:"PASS (Offline/Bag); Lab Caliper Pending", cat:"lab"},
+  {id:"TR-2", target:"|Δz| ≤ 2.0 mm", ev:"V3.4 bias_comp cuts oblique Z p95 6.83→0.12mm (-98.2%); 2/3-layer stacks 0.00mm; 2 Dec σ_z 0.03–0.18mm", status:"PASS (Offline/Bag); Lab Caliper Pending", cat:"lab"},
+  {id:"TR-3", target:"Yaw ≤ 2.0° mod sym", ev:"F5 fixed: Jenga p95 0.094°, Cube p95 0.069°; test_off_row_block_keeps_its_yaw strict PASS", status:"PASS (Offline/Bag); Lab Caliper Pending", cat:"lab"},
+  {id:"TR-5", target:"Pose age p95 ≤ 150 ms", ev:"Compute p50 27–35ms; KEEP_LAST(1) cut WSL2 p95 -138ms; Suite C fresh cases 123–145ms", status:"COMPUTE PASS; Bare-Metal ROCm Lab Soak Pending", cat:"lab"},
+  {id:"TR-7", target:"Hidden block STALE ≥ 10 s", ev:"Suite C 10.5s continuous occlusion held STALE + clean observed-free retirement; V3.4 Yager DST 0/40 false clears", status:"VERIFIED (Live ROS 2 Jazzy)", cat:"verified"},
+  {id:"TR-8", target:"Stable track IDs", ev:"Suite C Case 1→4 same track_id=1; 12s soak unique_id_sets=1; _tick_lock + NTP clamp stops phantom wipes", status:"VERIFIED (Live ROS 2 Jazzy)", cat:"verified"},
+  {id:"TR-9", target:"Honest uncertainty", ev:"Suite B flush-touching pairs: 0 hallucinations (5/5 honest-or-exact); V3.4 GNC rejects 20/20 slivers", status:"VERIFIED", cat:"verified"},
+  {id:"TR-10", target:"Camera mismatch isolation", ev:"TablePlaneCheck + new <0.05ms cross_view_disagreement (catches in-plane pan/slide >15mm, 1D K safe)", status:"VERIFIED (Unit + Synthetic + 2 Dec Bag)", cat:"verified"},
+  {id:"TR-11", target:"Live recalibration reset", ev:"Suite C 8mm /tf_static shift bumped suite_c_cal_v1→#r1 & cleared Twin bridge obstacles", status:"VERIFIED (Live ROS 2 Jazzy)", cat:"verified"},
+  {id:"TR-12", target:"Dynamic wrist TF", ev:"F7 fixed: register_board.py saves joint_names, joint_positions, joint_stamp_ns; wrist_mount_tf.py uses it", status:"CODE VERIFIED; Live Arm Sweep Tomorrow", cat:"lab"},
+  {id:"TR-13", target:"180° flip guard", ev:"Suite A 50,000 flipped board registrations: 100.0% caught", status:"VERIFIED", cat:"verified"},
+  {id:"TR-14", target:"Zero MoveIt imports", ev:"verify_zero_moveit.py: PASS (0 references across wp3_live, ros2_ws, scripts)", status:"VERIFIED", cat:"verified"},
+  {id:"TR-15..17", target:"Fail-closed Twin bridge", ev:"F13 90° cube symmetry + finite yaw guard; 250k BlockTracker fuzz 0 crashes/0 sym churn; etee_hold.py 0 B diff", status:"VERIFIED", cat:"verified"}
+];
+function renderReqs(filter) {
+  const rows = filter === "all" ? reqs : reqs.filter(r => r.cat === filter);
+  document.getElementById("req-table").innerHTML = `
+    <thead><tr><th>Req</th><th>Requirement</th><th>Measured Evidence</th><th>Status</th></tr></thead>
+    <tbody>
+      ${rows.map(r => `
+        <tr>
+          <td><strong>${r.id}</strong></td>
+          <td>${r.target}</td>
+          <td>${r.ev}</td>
+          <td><span class="pill ${r.cat === 'verified' ? 'green' : 'amber'}">${r.status}</span></td>
+        </tr>
+      `).join("")}
+    </tbody>
+  `;
+}
+document.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-filter]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  renderReqs(b.dataset.filter);
+}));
+renderReqs("all");
+
+// 8. Red-Team Critique Section
+const critiques = [
+  {
+    cls: "resolved", tag: "CAUGHT & FIXED (Suite C Live ROS 2)",
+    title: "1D CameraModel.K crash + _tick() reentrancy / NTP wall-clock track wipe",
+    body: "Live ROS 2 Jazzy dual_view testing caught two genuine production bugs invisible to unit tests: (1) ROS 2 CameraInfo delivers a 1D 9-element K array, crashing 2D K[0,0] indexing in cross_view_disagreement; (2) timer + guard_condition reentrancy and <0.5 s wall-clock steps triggered WP3TemporalTracker.reset(), wiping all obstacles mid-occlusion. Both fixed with reshape(3,3), non-reentrant _tick_lock, and <0.5 s monotonic clamping (+ regression tests)."
+  },
+  {
+    cls: "resolved", tag: "CAUGHT & FIXED (Astra GNC Kill Test)",
+    title: "Initial GNC-IRLS failed Astra's outlier kill test (-0.1% XY reduction, 3.57 ms p99)",
+    body: "Initializing GNC-GM from fit_cuboid_top's 4..96% box center failed on one-sided 15% outlier tails because the initial box center was already pulled +6 mm toward the outliers. Switching to a 50%-breakdown median(xy) seed + fast weighted-inlier mean (4 iters, 384 pts) directly addressed both outlier pull and compute latency."
+  },
+  {
+    cls: "resolved", tag: "CAUGHT & FIXED (Astra Audit + Real 2 Dec Bag)",
+    title: "Correlated cameras, misleading 0.0 mm disagreement, and linear 0°/90° wraparound",
+    body: "Astra flagged three subtle traps: (a) 3 RealSense cameras share correlated calibration/IR errors, so EvidentialFreeSpaceMap discounts every camera by γ=0.7 and applies Yager's rule (conflict→unk) + single-camera obstacle veto; (b) missing corroborating depth now returns max_mm=None / status='no_corroborating_depth' instead of a misleading 0.0 mm; (c) linear yaw std miscounted Cube #2 at 0°/90° as 13–28° jitter until replaced with circular symmetry-folded std."
+  },
+  {
+    cls: "resolved", tag: "CAUGHT & FIXED (Astra Post-Ablation Audit)",
+    title: "Eager oblique DST deprojection (+29 ms) & per-frame overhead wrist bias regression (+147% Cube #2 σ_z)",
+    body: "Astra's post-ablation review caught two real integration bugs hidden behind sub-millisecond unit timings: (1) _build_v34_free_space eagerly deprojected tripod/third clouds even when no track was occluded; (2) ObliqueBiasCompensator refitted table bias per-frame on the overhead wrist camera, raising Cube #2 σ_z from 0.062 to 0.153 mm. Fixed via lazy oblique evaluation (0.0 ms on normal frames) and oblique-only bias compensation (primary.role != 'wrist')."
+  },
+  {
+    cls: "lab", tag: "OPEN HARDWARE GATE (Tomorrow's Lab Session)",
+    title: "WSL2 virtualized IPC cannot prove bare-metal ROCm ≤150 ms p95 or physical caliper accuracy",
+    body: "Inside WSL2 Hyper-V with Python image publishers, multi-process soak measured 4.75 Hz / 199.7 ms p50 even while standalone compute is 27–35 ms p50. Likewise, gt_metrology_4dec.csv on Drive currently has only a header row. Tomorrow's lab must record a 60 s bare-metal ROCm waterfall (--advisory-mode off), measure 5 physical blocks with calipers, and verify one --real pick/place with dynamic wrist FK."
+  }
+];
+document.getElementById("critique-list").innerHTML = critiques.map(c => `
+  <div class="critique-item ${c.cls}">
+    <span class="pill ${c.cls === 'resolved' ? 'green' : 'amber'}" style="margin-bottom:6px;">${c.tag}</span>
+    <h3>${c.title}</h3>
+    <p style="font-size:0.86rem; color:var(--muted);">${c.body}</p>
+  </div>
+`).join("");
+</script>
+</body>
+</html>
