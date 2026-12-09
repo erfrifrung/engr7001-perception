@@ -1,37 +1,46 @@
 #!/usr/bin/env python3
-"""P3: 42-Burst Incremental 1-Edit Jenga Build-Sheet Chain, QR PDF Generator & Pre-Registered Prediction Freezer.
+"""P3 v2: Thursday 10 Dec build-sheet chain, frozen WP3 predictions and QR sheets.
 
-Thursday 10 Dec Design (42 bursts, single monotonic build pass — zero tower teardowns):
-- 30-step continuous 1-edit chain (`C01..C30`) @ primary wrist height `0.50 m`:
-  - `C01..C10`: 6-layer tower (intact C01 + 9 single-block edits: safe removals or +5/+10/+15 mm pushes)
-  - `C11..C20`: stack intact layers 7..12 onto C10, then 9 single-block edits
-  - `C21..C30`: stack intact layers 13..18 onto C20, then 9 single-block edits
-- + 6 anchor towers (`C01, C10, C11, C20, C21, C30`) repeated @ `0.34 m` (near/inside D435 720p MinZ)
-  and `0.68 m` (high wrist) = 12 multi-height envelope anchor bursts -> 42 total 2-second bursts.
+30-step one-edit chain (6 -> 12 -> 18 layers) plus 6 anchor towers re-captured at a low and a high wrist
+height: 42 bursts. For every burst the simulator renders the three D435 views (P2 sensor model) and runs the
+unmodified WP3 epoch; the WP3 output is reduced to per-slot claims by `p3_scoring.extract_claims`, the same
+function that will read Thursday's real `/wp3_live/scene_observation` messages.
 
-Scientific Guardrail:
-- `--freeze` REQUIRES a populated `--caliper-csv` (>= 15 measured blocks from Wed 9 Dec evening lab) before
-  writing `study/frozen_chain_predictions.json` and the final Thursday QR PDF.
-- `--dry-run-preview` verifies all 42 steps, structural/CoM stability, OpenCV QR decoding, PDF rendering,
-  and WP3 simulation into `/tmp/preview_thursday_chain` without prematurely freezing predictions.
+What changed from v1 (Carbon), and why:
+  * v1 copied slot labels from the ground truth ("OBSERVED_EMPTY" when truth said absent, "DISPLACED" when
+    truth said pushed) and ignored `slot_occupancies`. Its predictions could not disagree with reality.
+    v2 predictions come only from WP3 outputs.
+  * WP3 reports facade slots for layers 1-4 only and the top layer from poses. Most v1 edits were on layers
+    5-17, where WP3 says nothing. v2 puts most edits on layers 1-4 and the top layer, keeps a few deliberately
+    outside coverage, and scores those as NOT_COVERED instead of hiding them.
+  * v1 changed the WP3 config (block dims, ROI) for the simulation only. v2 runs `preset_config("printed_jenga")`
+    unchanged, as the live run does; measured block dims go into the renderer (the truth) only.
+  * v1 parked the wrist camera at 0.34 m above 12- and 18-layer towers. The gripper TCP is 172 mm below the
+    flange, so that drives the fingers into the tower. v2 derives every wrist height from a measured
+    camera-to-fingertip distance, a clearance, and the wrist MinZ, and refuses unsafe heights.
+  * v1 QR codes were about 60 mm wide (about 1.4 px per module at the tripod camera). v2 prints 120 mm vector
+    QR codes and checks they decode in a simulated tripod image at the stated holding distance.
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import csv
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 import math
 from pathlib import Path
 import subprocess
 import sys
+import textwrap
+import time
 from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.collections import PatchCollection
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
@@ -44,25 +53,30 @@ for _p in (str(STUDY_DIR), str(V3_ROOT)):
         sys.path.insert(0, _p)
 
 from wp3_live import ViewInput, configure_single_thread_libs, preset_config, run_perception_epoch  # noqa: E402
-from wp3_live.config import BlockSpec  # noqa: E402
+from wp3_live.config import config_hash  # noqa: E402
 from wp3_live.dwell_gate import DwellStatus  # noqa: E402
 
-from qr_iso18004 import render_and_verify_qr_image  # noqa: E402
-from seed_manager import generate_and_lock_seeds, MANIFEST_PATH  # noqa: E402
-from sensor_model_p2 import (  # noqa: E402
-    FittedD435Parameters,
-    make_lab_calibrated_cameras,
-    render_d435_rgbd,
-)
+from p3_scoring import FACADE_LAYERS, SCORER_VERSION, TowerGeometry, extract_claims, score_claims  # noqa: E402
+from qr_iso18004 import encode_qr_matrix, render_and_verify_qr_image  # noqa: E402
+from seed_manager import MANIFEST_PATH, generate_and_lock_seeds  # noqa: E402
+from sensor_model_p2 import FittedD435Parameters, make_lab_calibrated_cameras, render_d435_rgbd  # noqa: E402
 
 configure_single_thread_libs()
 
-PRIMARY_WRIST_Z_M = 0.500
-ANCHOR_LOW_WRIST_Z_M = 0.340
-ANCHOR_HIGH_WRIST_Z_M = 0.680
+SCHEMA = "ukrmw2027_p3_chain_v2"
+D435_BASELINE_M = 0.050
+D435_MAX_DISPARITY_PX = 126.0
+STACK_CLEARANCE_M = 0.0002
 ANCHOR_CHAIN_IDS = ("C01", "C10", "C11", "C20", "C21", "C30")
+QR_SIZE_MM = 120.0
+QR_HOLD_DISTANCE_M = 0.45
+WP3_PRESET = "printed_jenga"
+# Link -> optical rotation for a RealSense camera_link (x forward, y left, z up) to an optical frame
+# (z forward, x right, y down).
+R_LINK_OPTICAL = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 
 
+# --------------------------------------------------------------------------------------------- inputs
 @dataclass(frozen=True)
 class CaliperBatchStats:
     csv_path: str
@@ -78,636 +92,674 @@ class CaliperBatchStats:
 
 
 def load_caliper_csv(csv_path: str | Path | None, allow_nominal: bool = False) -> CaliperBatchStats:
-    """Parse blocks_caliper.csv (2x flat-face repeats L1,L2,W1,W2,H1,H2 in mm)."""
+    """Parse blocks_caliper.csv (L1,L2,W1,W2,H1,H2 in mm, two repeats per block)."""
+    nominal = dict(mean_length_mm=75.0, std_length_mm=0.0, mean_width_mm=25.0, std_width_mm=0.0,
+                   mean_height_mm=15.0, std_height_mm=0.0, is_nominal_placeholder=True)
     if csv_path is None:
         if not allow_nominal:
-            raise ValueError("--caliper-csv is required for freezing Thursday predictions.")
-        return CaliperBatchStats(
-            csv_path="NOMINAL_PLACEHOLDER_75x25x15",
-            csv_sha256="UNMEASURED_NOMINAL",
-            n_measured_blocks=0,
-            mean_length_mm=75.0, std_length_mm=0.0,
-            mean_width_mm=25.0, std_width_mm=0.0,
-            mean_height_mm=15.0, std_height_mm=0.0,
-            is_nominal_placeholder=True,
-        )
-
+            raise ValueError("--caliper-csv is required to freeze.")
+        return CaliperBatchStats(csv_path="NOMINAL_75x25x15", csv_sha256="UNMEASURED", n_measured_blocks=0, **nominal)
     p = Path(csv_path)
-    raw_bytes = p.read_bytes()
-    sha = hashlib.sha256(raw_bytes).hexdigest()
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
     Ls, Ws, Hs = [], [], []
-    with p.open("r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+    with p.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
             try:
-                vals = [float(row[k]) for k in ("L1_mm", "L2_mm", "W1_mm", "W2_mm", "H1_mm", "H2_mm") if str(row.get(k, "")).strip() != ""]
-            except ValueError:
+                vals = [float(row[k]) for k in ("L1_mm", "L2_mm", "W1_mm", "W2_mm", "H1_mm", "H2_mm")]
+            except (KeyError, TypeError, ValueError):
                 continue
-            if len(vals) == 6 and all(v > 5.0 and math.isfinite(v) for v in vals):
+            if all(math.isfinite(v) and v > 5.0 for v in vals):
                 Ls.append(0.5 * (vals[0] + vals[1]))
                 Ws.append(0.5 * (vals[2] + vals[3]))
                 Hs.append(0.5 * (vals[4] + vals[5]))
-
     if len(Ls) < 15:
         if not allow_nominal:
-            raise RuntimeError(
-                f"GUARDRAIL REFUSAL: {p} contains only {len(Ls)} measured blocks (need >= 15 measured Amazon Jenga blocks "
-                f"from Wed 9 Dec evening lab before freezing study/frozen_chain_predictions.json)."
-            )
-        return CaliperBatchStats(
-            csv_path=str(p),
-            csv_sha256=sha,
-            n_measured_blocks=len(Ls),
-            mean_length_mm=75.0, std_length_mm=0.0,
-            mean_width_mm=25.0, std_width_mm=0.0,
-            mean_height_mm=15.0, std_height_mm=0.0,
-            is_nominal_placeholder=True,
-        )
-
-    return CaliperBatchStats(
-        csv_path=str(p),
-        csv_sha256=sha,
-        n_measured_blocks=len(Ls),
-        mean_length_mm=round(float(np.mean(Ls)), 3),
-        std_length_mm=round(float(np.std(Ls, ddof=1)), 3),
-        mean_width_mm=round(float(np.mean(Ws)), 3),
-        std_width_mm=round(float(np.std(Ws, ddof=1)), 3),
-        mean_height_mm=round(float(np.mean(Hs)), 3),
-        std_height_mm=round(float(np.std(Hs, ddof=1)), 3),
+            raise RuntimeError(f"REFUSED: {p} has {len(Ls)} fully measured blocks; need >= 15 to freeze.")
+        return CaliperBatchStats(csv_path=str(p), csv_sha256=sha, n_measured_blocks=len(Ls), **nominal)
+    stats = CaliperBatchStats(
+        csv_path=str(p), csv_sha256=sha, n_measured_blocks=len(Ls),
+        mean_length_mm=round(float(np.mean(Ls)), 3), std_length_mm=round(float(np.std(Ls, ddof=1)), 3),
+        mean_width_mm=round(float(np.mean(Ws)), 3), std_width_mm=round(float(np.std(Ws, ddof=1)), 3),
+        mean_height_mm=round(float(np.mean(Hs)), 3), std_height_mm=round(float(np.std(Hs, ddof=1)), 3),
         is_nominal_placeholder=False,
     )
+    # Unit / column-swap guard: a cm entry or swapped column would silently move every prediction.
+    for name, v, lo, hi in (("length", stats.mean_length_mm, 70, 80), ("width", stats.mean_width_mm, 22, 28),
+                            ("height", stats.mean_height_mm, 13, 17)):
+        if not lo <= v <= hi:
+            raise RuntimeError(f"REFUSED: mean block {name} {v:.2f} mm is outside {lo}-{hi} mm; check units/columns.")
+    return stats
 
 
-def _new_full_layers(start_layer: int, end_layer: int) -> dict[int, dict[int, dict[str, Any]]]:
-    """Layers 1..N; each layer has slots 0 (-W), 1 (0), 2 (+W). Odd layers yaw=0 deg, even layers yaw=90 deg."""
-    layers: dict[int, dict[int, dict[str, Any]]] = {}
-    for lay in range(start_layer, end_layer + 1):
-        layers[lay] = {
-            s: {"present": True, "push_mm": 0.0}
-            for s in (0, 1, 2)
-        }
-    return layers
+@dataclass(frozen=True)
+class RigLimits:
+    """Wrist-height rules. Every field marked in `assumed` is a placeholder that must be measured to freeze."""
+    cam_to_fingertip_m: float          # wrist camera depth origin down to the lowest gripper point, vertical
+    wrist_depth_fx_px: float           # native depth (IR) fx at the wrist depth resolution, from <cam>/depth/camera_info
+    wrist_depth_res: tuple[int, int]
+    side_res: tuple[int, int]
+    fingertip_clearance_m: float = 0.050
+    minz_margin_m: float = 0.050       # primary bursts stay at least this far beyond MinZ
+    low_anchor_minz_margin_m: float = 0.010
+    primary_floor_m: float = 0.50
+    max_wrist_z_m: float = 0.68
+    assumed: tuple[str, ...] = ()
+
+    @property
+    def wrist_minz_m(self) -> float:
+        return self.wrist_depth_fx_px * D435_BASELINE_M / D435_MAX_DISPARITY_PX
+
+    @property
+    def gripper_gap_m(self) -> float:
+        return self.cam_to_fingertip_m + self.fingertip_clearance_m
 
 
-def tower_to_3d_blocks(
-    layers_state: dict[int, dict[int, dict[str, Any]]],
-    cal: CaliperBatchStats,
-) -> list[dict[str, Any]]:
-    """Convert logical slot state into 3D block boxes in `jenga_table` frame (metres)."""
-    L = cal.mean_length_mm / 1000.0
-    W = cal.mean_width_mm / 1000.0
-    H = cal.mean_height_mm / 1000.0
-    pitch = W + 0.0002  # 0.2 mm real-world stacking clearance between adjacent wooden blocks
-    blocks: list[dict[str, Any]] = []
+def _ceil10mm(z_m: float) -> float:
+    return math.ceil(round(z_m * 100.0, 6)) / 100.0
 
-    for lay in sorted(layers_state.keys()):
-        z0 = (lay - 1) * H
-        z1 = lay * H
-        odd = (lay % 2 == 1)
-        yaw_rad = 0.0 if odd else (math.pi / 2.0)
-        # Push direction: along block's major length axis (+X for odd layers, +Y for even layers)
+
+def primary_wrist_z(top_m: float, rig: RigLimits) -> float:
+    return _ceil10mm(max(rig.primary_floor_m, top_m + rig.gripper_gap_m, top_m + rig.wrist_minz_m + rig.minz_margin_m))
+
+
+def low_anchor_wrist_z(top_m: float, rig: RigLimits) -> float:
+    return _ceil10mm(max(top_m + rig.gripper_gap_m, top_m + rig.wrist_minz_m + rig.low_anchor_minz_margin_m))
+
+
+def load_board_tf(path: str | Path | None) -> dict[str, np.ndarray] | None:
+    if path is None:
+        return None
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if raw.get("parent") != "jenga_table":
+        raise RuntimeError(f"{path}: parent frame is {raw.get('parent')!r}, expected 'jenga_table'.")
+    out = {}
+    for role in ("wrist", "tripod", "third"):
+        T_link = np.asarray(raw["transforms"][f"{role}_link"], dtype=np.float64)
+        T_opt = T_link.copy()
+        T_opt[:3, :3] = T_link[:3, :3] @ R_LINK_OPTICAL
+        out[role] = T_opt
+    return out
+
+
+# --------------------------------------------------------------------------------------------- chain
+SLOT_NAMES_ODD = ("tripod side", "centre", "far side")        # odd layers: blocks along X, slots along Y
+SLOT_NAMES_EVEN = ("third-cam side", "centre", "far side")   # even layers: blocks along Y, slots along X
+
+# (action, layer, slot, signed push mm). Push sign: + along the block's long axis (table +X on odd layers,
+# table +Y on even layers). On even layers -Y is TOWARD the tripod camera, so a negative push sticks out of
+# the tripod-facing facade (WP3: DISPLACED) and a positive push sinks into it (WP3: RECESSED if >= 8 mm).
+# Coverage tag for the reader: F = facade layers 1-4, T = top layer, N = not reported by WP3.
+CHAIN_EDITS: dict[int, list[tuple[str, int, int, float]]] = {
+    6: [
+        ("INIT", 6, -1, 0.0),
+        ("PUSH_TO", 2, 1, -10.0),   # F  even L2 centre sticks out 10 mm toward tripod
+        ("PUSH_TO", 6, 0, 10.0),    # T  top block shifted 10 mm
+        ("REMOVE", 1, 0, 0.0),      # F  odd L1 tripod-side block removed
+        ("PUSH_TO", 4, 2, 10.0),    # F  even L4 far block sinks 10 mm into the facade
+        ("PUSH_TO", 5, 1, 10.0),    # N  layer 5 is not reported
+        ("PUSH_TO", 4, 0, -5.0),    # F  threshold case: 5 mm protrusion = DISPLACED threshold
+        ("REMOVE", 6, 2, 0.0),      # T  top block removed
+        ("REMOVE", 4, 1, 0.0),      # F  even L4 centre removed (edges carry the tower)
+        ("PUSH_TO", 3, 0, 10.0),    # F  odd L3 tripod-side block slid 10 mm sideways (+X): facade blind case
+    ],
+    12: [
+        ("UP", 12, -1, 0.0),        # L6 back to three flush blocks, then layers 7-12
+        ("PUSH_TO", 12, 1, 10.0),   # T
+        ("PUSH_TO", 2, 1, 0.0),     # F  L2 centre pushed back flush
+        ("REMOVE", 2, 0, 0.0),      # F
+        ("PUSH_TO", 9, 2, 10.0),    # N
+        ("REMOVE", 12, 0, 0.0),     # T
+        ("PUSH_TO", 4, 0, -15.0),   # F  protrusion 5 -> 15 mm
+        ("REMOVE", 3, 2, 0.0),      # F  odd far-side block: hidden from the tripod (expect UNKNOWN)
+        ("PUSH_TO", 12, 2, -10.0),  # T
+        ("PUSH_TO", 1, 2, 10.0),    # F  odd far-side block slid sideways (hidden)
+    ],
+    18: [
+        ("UP", 18, -1, 0.0),        # L12 back to three flush blocks, then layers 13-18
+        ("PUSH_TO", 18, 0, 10.0),   # T
+        ("PUSH_TO", 2, 2, 10.0),    # F  sinks 10 mm
+        ("PUSH_TO", 15, 1, 10.0),   # N
+        ("REMOVE", 18, 1, 0.0),     # T
+        ("PUSH_TO", 4, 0, 0.0),     # F  pushed back flush
+        ("REMOVE", 3, 0, 0.0),      # F  odd L3 now centre-only
+        ("PUSH_TO", 18, 2, -15.0),  # T
+        ("PUSH_TO", 2, 1, -10.0),   # F  sticks out again
+        ("REMOVE", 16, 0, 0.0),     # N
+    ],
+}
+
+
+def _full_layers(a: int, b: int) -> dict[int, dict[int, dict[str, Any]]]:
+    return {lay: {s: {"present": True, "push_mm": 0.0} for s in (0, 1, 2)} for lay in range(a, b + 1)}
+
+
+def tower_to_3d_blocks(layers_state: dict[int, dict[int, dict[str, Any]]], cal: CaliperBatchStats) -> list[dict[str, Any]]:
+    """Ground-truth boxes in the jenga_table frame. Tower centred on the origin; odd layers along +X."""
+    L, W, H = cal.mean_length_mm / 1000.0, cal.mean_width_mm / 1000.0, cal.mean_height_mm / 1000.0
+    pitch = W + STACK_CLEARANCE_M
+    blocks = []
+    for lay in sorted(layers_state):
+        odd = lay % 2 == 1
         for slot in (0, 1, 2):
             st = layers_state[lay][slot]
             if not st["present"]:
                 continue
-            offset_lat = (slot - 1) * pitch
-            push_m = float(st["push_mm"]) / 1000.0
-            if odd:
-                # Major axis along X, slots offset along Y
-                cx = push_m
-                cy = offset_lat
-            else:
-                # Major axis along Y, slots offset along X
-                cx = offset_lat
-                cy = push_m
-            blocks.append({
-                "layer": lay,
-                "slot": slot,
-                "push_mm": float(st["push_mm"]),
-                "cx": round(cx, 6),
-                "cy": round(cy, 6),
-                "z0": round(z0, 6),
-                "z1": round(z1, 6),
-                "L": round(L, 6),
-                "W": round(W, 6),
-                "H": round(H, 6),
-                "yaw_rad": yaw_rad,
-                "yaw_deg": 0.0 if odd else 90.0,
-            })
+            lat, push = (slot - 1) * pitch, float(st["push_mm"]) / 1000.0
+            cx, cy = (push, lat) if odd else (lat, push)
+            blocks.append({"layer": lay, "slot": slot, "push_mm": float(st["push_mm"]),
+                           "cx": round(cx, 6), "cy": round(cy, 6),
+                           "z0": round((lay - 1) * H, 6), "z1": round(lay * H, 6),
+                           "L": L, "W": W, "H": H, "yaw_rad": 0.0 if odd else math.pi / 2.0})
     return blocks
 
 
-def verify_tower_stability(
-    layers_state: dict[int, dict[int, dict[str, Any]]],
-    cal: CaliperBatchStats,
-    min_com_margin_mm: float = 6.0,
-) -> tuple[bool, float, str]:
-    """Check (1) center-OR-both-edges rule below top layer AND (2) static CoM margin >= 6.0 mm at all interfaces."""
-    max_lay = max(layers_state.keys())
-    for lay in range(1, max_lay):
-        s0 = layers_state[lay][0]["present"]
-        s1 = layers_state[lay][1]["present"]
-        s2 = layers_state[lay][2]["present"]
-        if not (s1 or (s0 and s2)):
-            return False, -999.0, f"Layer {lay} violates structural rule (needs center slot 1 OR both edge slots 0 & 2)"
-
+def verify_tower_stability(layers_state, cal, min_com_margin_mm: float = 6.0) -> tuple[bool, float, str]:
+    """Centre-or-both-edges rule below the top, then CoM of everything above each layer inside its footprint."""
+    top = max(layers_state)
+    for lay in range(1, top):
+        s = [layers_state[lay][k]["present"] for k in (0, 1, 2)]
+        if not (s[1] or (s[0] and s[2])):
+            return False, -999.0, f"layer {lay} needs its centre block or both edge blocks"
     blocks = tower_to_3d_blocks(layers_state, cal)
-    worst_margin_mm = 999.0
-    for k in range(1, max_lay):
+    worst = 999.0
+    for k in range(1, top):
         sup = [b for b in blocks if b["layer"] == k]
         above = [b for b in blocks if b["layer"] > k]
-        if not sup:
-            return False, -999.0, f"Layer {k} empty"
         if not above:
             continue
-        # Support polygon AABB of layer k
-        xs_min, xs_max, ys_min, ys_max = [], [], [], []
+        xs0, xs1, ys0, ys1 = [], [], [], []
         for b in sup:
-            odd = (b["layer"] % 2 == 1)
-            hx = (b["L"] / 2.0) if odd else (b["W"] / 2.0)
-            hy = (b["W"] / 2.0) if odd else (b["L"] / 2.0)
-            xs_min.append(b["cx"] - hx)
-            xs_max.append(b["cx"] + hx)
-            ys_min.append(b["cy"] - hy)
-            ys_max.append(b["cy"] + hy)
-        x0, x1 = min(xs_min), max(xs_max)
-        y0, y1 = min(ys_min), max(ys_max)
-        com_x = float(np.mean([b["cx"] for b in above]))
-        com_y = float(np.mean([b["cy"] for b in above]))
-        margin_m = min(com_x - x0, x1 - com_x, com_y - y0, y1 - com_y)
-        worst_margin_mm = min(worst_margin_mm, margin_m * 1000.0)
-        if margin_m * 1000.0 < min_com_margin_mm:
-            return False, worst_margin_mm, f"CoM margin {margin_m*1000.0:.2f} mm < {min_com_margin_mm} mm above layer {k}"
-
-    return True, round(worst_margin_mm, 2), "ok"
+            odd = b["layer"] % 2 == 1
+            hx, hy = (b["L"] / 2, b["W"] / 2) if odd else (b["W"] / 2, b["L"] / 2)
+            xs0.append(b["cx"] - hx); xs1.append(b["cx"] + hx); ys0.append(b["cy"] - hy); ys1.append(b["cy"] + hy)
+        cx = float(np.mean([b["cx"] for b in above])); cy = float(np.mean([b["cy"] for b in above]))
+        m = 1000.0 * min(cx - min(xs0), max(xs1) - cx, cy - min(ys0), max(ys1) - cy)
+        worst = min(worst, m)
+        if m < min_com_margin_mm:
+            return False, worst, f"CoM margin {m:.1f} mm above layer {k}"
+    return True, round(worst, 2), "ok"
 
 
-def build_42_burst_chain(cal: CaliperBatchStats) -> list[dict[str, Any]]:
-    """Construct deterministic 30-step 1-edit chain + 12 multi-height anchor bursts (42 bursts total)."""
-    # Curated deterministic 1-edit schedule exercising removals, +5/+10/+15 mm pushes, top-layer & facade slots,
-    # while staying 100% CoM-safe all the way up to 18 layers!
-    band_edits: dict[int, list[tuple[str, int, int, float]]] = {
-        # (action, layer, slot, push_mm)
-        6: [
-            ("INIT_STACK", 6, -1, 0.0),      # C01: fresh 6-layer tower
-            ("PUSH", 5, 0, 10.0),            # C02: push L5 edge block +10 mm
-            ("REMOVE", 4, 1, 0.0),           # C03: remove L4 center block (edges 0 & 2 remain!)
-            ("PUSH", 6, 2, 15.0),            # C04: push top L6 edge block +15 mm
-            ("REMOVE", 3, 0, 0.0),           # C05: remove L3 edge 0 (center 1 & edge 2 remain)
-            ("PUSH", 2, 1, 5.0),             # C06: push L2 center +5 mm
-            ("REMOVE", 3, 2, 0.0),           # C07: remove L3 edge 2 (center 1 supports!)
-            ("PUSH", 5, 2, 15.0),            # C08: push L5 opposite edge +15 mm
-            ("REMOVE", 6, 0, 0.0),           # C09: remove top L6 edge 0 (exposes L5 below!)
-            ("PUSH", 4, 0, 10.0),            # C10: push L4 edge 0 +10 mm
-        ],
-        12: [
-            ("ADD_LAYERS_7_12", 12, -1, 0.0),  # C11: restore top L6 slot 0? Wait: keep C10's L1..L5 intact, complete L6 + add L7..L12!
-            ("PUSH", 11, 1, 10.0),             # C12
-            ("REMOVE", 10, 1, 0.0),            # C13
-            ("PUSH", 9, 0, 15.0),              # C14
-            ("REMOVE", 8, 0, 0.0),             # C15
-            ("PUSH", 12, 0, 5.0),              # C16
-            ("REMOVE", 8, 2, 0.0),             # C17 (L8 center 1 supports!)
-            ("PUSH", 7, 2, 10.0),              # C18
-            ("REMOVE", 12, 2, 0.0),            # C19 (top layer edge removal)
-            ("PUSH", 10, 2, 15.0),             # C20
-        ],
-        18: [
-            ("ADD_LAYERS_13_18", 18, -1, 0.0), # C21: fill L12 slot 2 + stack intact L13..L18
-            ("PUSH", 17, 0, 10.0),             # C22
-            ("REMOVE", 16, 1, 0.0),            # C23
-            ("PUSH", 15, 2, 15.0),             # C24
-            ("REMOVE", 14, 0, 0.0),            # C25
-            ("PUSH", 18, 1, 5.0),              # C26
-            ("REMOVE", 14, 2, 0.0),            # C27 (L14 center 1 supports!)
-            ("PUSH", 13, 1, 10.0),             # C28
-            ("REMOVE", 18, 0, 0.0),            # C29 (top layer L18 edge removal)
-            ("PUSH", 16, 0, 15.0),             # C30
-        ],
-    }
+def _coverage(layer: int, n_layers: int) -> str:
+    if layer == n_layers:
+        return "TOP"
+    return "FACADE" if layer <= FACADE_LAYERS else "NOT_COVERED"
 
-    layers_state = _new_full_layers(1, 6)
-    chain_configs: list[dict[str, Any]] = []
-    c_num = 0
 
-    for band_top in (6, 12, 18):
-        for act, lay, slot, push_mm in band_edits[band_top]:
-            c_num += 1
-            cid = f"C{c_num:02d}"
-            if act == "INIT_STACK":
-                layers_state = _new_full_layers(1, 6)
-                human_instr = "Build intact 6-layer Jenga tower (18 blocks) aligned to board slot grid."
-                edit_code = "INIT6L"
-            elif act == "ADD_LAYERS_7_12":
-                # Ensure layer 6 is full flat bearing cap before adding layers 7..12 (1 block restore + 6 new layers)
+def _push_instruction(layer: int, slot: int, push_mm: float, prev_mm: float) -> str:
+    odd = layer % 2 == 1
+    name = (SLOT_NAMES_ODD if odd else SLOT_NAMES_EVEN)[slot]
+    if abs(push_mm) < 1e-9:
+        return (f"Push L{layer} slot {slot} ({name}) back FLUSH (was {prev_mm:+.0f} mm). "
+                f"Depth rod reads 0.0 mm at both ends.")
+    if odd:
+        where = "+X (away from the third camera)" if push_mm > 0 else "-X (toward the third camera)"
+    else:
+        where = "+Y: its tripod-facing end SINKS into the facade" if push_mm > 0 else \
+                "-Y: its tripod-facing end STICKS OUT toward the tripod"
+    return (f"Set L{layer} slot {slot} ({name}) to {abs(push_mm):.0f} mm along {where} "
+            f"(was {prev_mm:+.0f} mm). Check with the caliper depth rod against the neighbouring block, +/-0.5 mm.")
+
+
+def build_chain(cal: CaliperBatchStats, rig: RigLimits) -> list[dict[str, Any]]:
+    H = cal.mean_height_mm / 1000.0
+    state = _full_layers(1, 6)
+    configs: list[dict[str, Any]] = []
+    n = 0
+    for band in (6, 12, 18):
+        for act, lay, slot, push in CHAIN_EDITS[band]:
+            n += 1
+            cid = f"C{n:02d}"
+            if act == "INIT":
+                state = _full_layers(1, 6)
+                instr, code, cov = "Build an intact 6-layer tower centred on the jenga_table origin mark, layer 1 along +X.", "INIT6", "NONE"
+            elif act == "UP":
+                prev_top = max(state)
                 for s in (0, 1, 2):
-                    layers_state[6][s] = {"present": True, "push_mm": 0.0}
-                layers_state.update(_new_full_layers(7, 12))
-                human_instr = "Restore L6 slot 0 flush, then stack intact layers 7..12 on top (keep L1..L5 untouched!)."
-                edit_code = "UP12L"
-            elif act == "ADD_LAYERS_13_18":
-                for s in (0, 1, 2):
-                    layers_state[12][s] = {"present": True, "push_mm": 0.0}
-                layers_state.update(_new_full_layers(13, 18))
-                human_instr = "Restore L12 slot 2 flush, then stack intact layers 13..18 on top (keep L1..L11 untouched!)."
-                edit_code = "UP18L"
+                    state[prev_top][s] = {"present": True, "push_mm": 0.0}
+                state.update(_full_layers(prev_top + 1, band))
+                instr = (f"Make L{prev_top} three flush blocks again (re-place / push back as needed), then stack intact "
+                         f"layers {prev_top + 1}-{band}. Do not touch layers 1-{prev_top - 1}.")
+                code, cov = f"UP{band}", "NONE"
             elif act == "REMOVE":
-                assert layers_state[lay][slot]["present"], f"{cid}: block L{lay} S{slot} already absent"
-                layers_state[lay][slot] = {"present": False, "push_mm": 0.0}
-                human_instr = f"1-EDIT: REMOVE block at Layer {lay}, Slot {slot} ({['-W/Left','Center','+W/Right'][slot]})."
-                edit_code = f"REM_L{lay}S{slot}"
-            elif act == "PUSH":
-                assert layers_state[lay][slot]["present"], f"{cid}: block L{lay} S{slot} absent for push"
-                layers_state[lay][slot]["push_mm"] = float(push_mm)
-                axis_lbl = "+X" if (lay % 2 == 1) else "+Y"
-                human_instr = f"1-EDIT: PUSH block at Layer {lay}, Slot {slot} by +{push_mm:.0f} mm along {axis_lbl} (use jig stop)."
-                edit_code = f"PSH_L{lay}S{slot}_{int(push_mm)}MM"
+                assert state[lay][slot]["present"], f"{cid}: L{lay}S{slot} already absent"
+                state[lay][slot] = {"present": False, "push_mm": 0.0}
+                name = (SLOT_NAMES_ODD if lay % 2 else SLOT_NAMES_EVEN)[slot]
+                instr = f"REMOVE L{lay} slot {slot} ({name}). Put it aside, not back in the tower."
+                code, cov = f"REM_L{lay}S{slot}", _coverage(lay, band)
+            elif act == "PUSH_TO":
+                assert state[lay][slot]["present"], f"{cid}: L{lay}S{slot} absent"
+                prev = float(state[lay][slot]["push_mm"])
+                assert abs(prev - push) > 1e-9, f"{cid}: no-op push"
+                state[lay][slot]["push_mm"] = float(push)
+                instr = _push_instruction(lay, slot, push, prev)
+                code, cov = f"PSH_L{lay}S{slot}_{int(push):+d}", _coverage(lay, band)
             else:
                 raise ValueError(act)
+            ok, margin, why = verify_tower_stability(state, cal)
+            if not ok:
+                raise RuntimeError(f"{cid} unstable: {why}")
+            snap = copy.deepcopy(state)
+            configs.append({"chain_id": cid, "n_layers": band, "action": act, "edit_layer": lay, "edit_slot": slot,
+                            "edit_push_mm": push, "edit_code": code, "edit_coverage": cov, "instruction": instr,
+                            "min_com_margin_mm": margin,
+                            "layers_state": {str(k): {str(s): v for s, v in d.items()} for k, d in snap.items()},
+                            "true_blocks": tower_to_3d_blocks(snap, cal)})
 
-            ok_stab, com_margin_mm, reason = verify_tower_stability(layers_state, cal)
-            if not ok_stab:
-                raise RuntimeError(f"Tower {cid} failed stability check: {reason}")
-
-            snap = copy.deepcopy(layers_state)
-            chain_configs.append({
-                "chain_id": cid,
-                "n_layers": band_top,
-                "action": act,
-                "edit_layer": lay,
-                "edit_slot": slot,
-                "edit_push_mm": push_mm,
-                "edit_code": edit_code,
-                "instruction": human_instr,
-                "min_com_margin_mm": com_margin_mm,
-                "layers_state": {str(k): {str(sk): sv for sk, sv in v.items()} for k, v in snap.items()},
-                "true_blocks": tower_to_3d_blocks(snap, cal),
-            })
-
-    # Expand into 42 physical lab bursts in single-pass monotonic execution order!
     bursts: list[dict[str, Any]] = []
-    b_idx = 0
-    cal_tag = cal.csv_sha256[:8]
-    for cfg in chain_configs:
-        heights = [PRIMARY_WRIST_Z_M]
+    for cfg in configs:
+        top = cfg["n_layers"] * H
+        heights = [("PRIMARY", primary_wrist_z(top, rig))]
         if cfg["chain_id"] in ANCHOR_CHAIN_IDS:
-            heights.extend([ANCHOR_LOW_WRIST_Z_M, ANCHOR_HIGH_WRIST_Z_M])
-        for h_m in heights:
-            b_idx += 1
-            bid = f"B{b_idx:02d}"
-            is_anchor_extra = abs(h_m - PRIMARY_WRIST_Z_M) > 1e-4
-            role_tag = "ANCHOR_ENVELOPE" if is_anchor_extra else "PRIMARY_CHAIN"
-            wrist_mm = int(round(h_m * 1000.0))
-            qr_payload = f"D2P20|{bid}|{cfg['chain_id']}|L{cfg['n_layers']:02d}|W{wrist_mm}|{cfg['edit_code']}|C:{cal_tag}"
-            instr = (
-                f"KEEP TOWER {cfg['chain_id']} UNCHANGED -> Jog wrist height to z = {h_m:.2f} m ({wrist_mm} mm), flash QR, record 2 s burst."
-                if is_anchor_extra
-                else f"{cfg['instruction']} (Wrist parked at z = {h_m:.2f} m)."
-            )
+            heights += [("ANCHOR_LOW", low_anchor_wrist_z(top, rig)), ("ANCHOR_HIGH", rig.max_wrist_z_m)]
+        for role, z in heights:
+            gap = z - top
+            if gap + 1e-9 < rig.gripper_gap_m:
+                raise RuntimeError(f"{cfg['chain_id']} {role}: fingertip clearance {1000 * (gap - rig.cam_to_fingertip_m):.0f} mm")
+            if z > rig.max_wrist_z_m + 1e-9:
+                raise RuntimeError(f"{cfg['chain_id']} {role}: wrist z {z:.2f} m above max {rig.max_wrist_z_m:.2f} m")
+            idx = len(bursts) + 1
             bursts.append({
-                "burst_id": bid,
-                "burst_index": b_idx,
-                "chain_id": cfg["chain_id"],
-                "burst_role": role_tag,
-                "n_layers": cfg["n_layers"],
-                "wrist_z_m": h_m,
-                "tower_top_z_m": round(cfg["n_layers"] * (cal.mean_height_mm / 1000.0), 5),
-                "wrist_to_top_range_m": round(h_m - cfg["n_layers"] * (cal.mean_height_mm / 1000.0), 5),
-                "edit_code": cfg["edit_code"],
-                "instruction": instr,
+                "burst_id": f"B{idx:02d}", "burst_index": idx, "chain_id": cfg["chain_id"], "burst_role": role,
+                "n_layers": cfg["n_layers"], "wrist_z_m": round(z, 3), "tower_top_z_m": round(top, 5),
+                "wrist_to_top_range_m": round(gap, 5),
+                "fingertip_clearance_mm": round(1000 * (gap - rig.cam_to_fingertip_m), 1),
+                "wrist_range_minus_minz_mm": round(1000 * (gap - rig.wrist_minz_m), 1),
+                "edit_code": cfg["edit_code"], "edit_coverage": cfg["edit_coverage"],
+                "instruction": cfg["instruction"] if role == "PRIMARY" else
+                f"Do not touch the tower ({cfg['chain_id']}). Move only the wrist camera to z = {z:.2f} m, same XY and orientation.",
                 "min_com_margin_mm": cfg["min_com_margin_mm"],
-                "qr_payload": qr_payload,
-                "layers_state": cfg["layers_state"],
-                "true_blocks": cfg["true_blocks"],
+                "layers_state": cfg["layers_state"], "true_blocks": cfg["true_blocks"],
             })
-
-    assert len(bursts) == 42, f"Expected 42 bursts, got {len(bursts)}"
+    assert len(bursts) == 42, len(bursts)
     return bursts
 
 
-def simulate_chain_predictions(
-    bursts: list[dict[str, Any]],
-    cal: CaliperBatchStats,
-    fitted_p2: FittedD435Parameters,
-    base_seed: int,
-) -> list[dict[str, Any]]:
-    """Run P2 dual-imager D435 physics + frozen WP3 V3.3 detector on every burst to produce pre-registered predictions."""
-    cfg = preset_config("printed_jenga")
-    cfg.calib_epoch = "p3_frozen_sim_v1"
-    cfg.require_fk_for_moving_wrist = False
-    cfg.roi_xyz_max = (0.16, 0.16, 0.34)
-    cfg.block = BlockSpec(
-        name="amazon_jenga_caliper",
-        length_m=cal.mean_length_mm / 1000.0,
-        width_m=cal.mean_width_mm / 1000.0,
-        height_m=cal.mean_height_mm / 1000.0,
-    )
+# --------------------------------------------------------------------------------------------- simulation
+def build_cameras(wrist_z: float, rig: RigLimits, board_tf: dict[str, np.ndarray] | None):
+    cams = make_lab_calibrated_cameras(wrist_height_m=wrist_z, wrist_res=rig.wrist_depth_res,
+                                       side_res=rig.side_res, include_third=True)
+    out = {}
+    for role, (cm, intr, T) in cams.items():
+        if board_tf is not None:
+            T = board_tf[role].copy()
+            if role == "wrist":
+                T[2, 3] = wrist_z   # park pose = calibration pose with only the height changed
+        if role == "wrist":
+            intr = replace(intr, fx_ir=float(rig.wrist_depth_fx_px), ir_focal_source="cli_wrist_depth_fx")
+        out[role] = (cm, intr, T)
+    return out
+
+
+def epoch_to_observation(res) -> dict[str, Any]:
+    """Same field names as wp3_scene_observation_v2.1, so extract_claims reads sim and real alike."""
+    return {
+        "status": res.status,
+        "tracks": [{"state": "MEASURED", "pose_table_m": [float(f.xy_m[0]), float(f.xy_m[1]), float(f.z_center_m)],
+                    "z_top_table_rel_m": float(f.z_top_m), "yaw_rad": float(f.yaw_rad)} for f in res.poses],
+        "ambiguous_clusters": [{"envelope_xy_m": [float(c.xy_m[0]), float(c.xy_m[1])], "span_mm": list(c.span_mm),
+                                "top_z_m": float(c.top_z_m), "reason": c.reason} for c in res.ambiguous_clusters],
+        "slot_occupancies": [{"layer": int(s.layer), "slot": int(s.slot), "state": str(s.state),
+                              "visibility_ratio_r": s.visibility_ratio_r,
+                              "median_depth_delta_mm": s.median_depth_delta_mm} for s in res.slot_occupancies],
+    }
+
+
+def _majority(values: list[str]) -> tuple[str, float]:
+    best = max(sorted(set(values)), key=values.count)
+    return best, round(values.count(best) / len(values), 3)
+
+
+def simulate_predictions(bursts, cal, rig, board_tf, params: FittedD435Parameters, base_seed: int, n_seeds: int):
+    cfg = preset_config(WP3_PRESET)          # unchanged: the live run uses this preset
+    geom = TowerGeometry(block_l_m=cal.mean_length_mm / 1000.0, block_w_m=cal.mean_width_mm / 1000.0,
+                         block_h_m=cal.mean_height_mm / 1000.0, pitch_m=cal.mean_width_mm / 1000.0 + STACK_CLEARANCE_M)
     dwell_ok = DwellStatus(True, True, True, True, 0.0, 0.1, 0.2, 80.0, "ok")
-
-    predictions: list[dict[str, Any]] = []
-    cam_cache_by_height: dict[float, Any] = {}
+    cam_cache: dict[float, Any] = {}
+    preds = []
     for b in bursts:
-        rng = np.random.default_rng(base_seed + int(b["burst_index"]) * 1009)
-        hz = round(float(b["wrist_z_m"]), 4)
-        if hz not in cam_cache_by_height:
-            cam_cache_by_height[hz] = make_lab_calibrated_cameras(
-                wrist_height_m=hz, wrist_res=(1280, 720), side_res=(640, 480), include_third=True
-            )
-        cams = cam_cache_by_height[hz]
-        views: dict[str, ViewInput] = {}
-        cam_diags: dict[str, Any] = {}
-        ts_ns = int(b["burst_index"]) * 1_000_000_000
-        for r_name, (cm, intr, T_tc) in cams.items():
-            rgb_img, d_u16, dg = render_d435_rgbd(cm, intr, T_tc, b["true_blocks"], fitted_p2, rng)
-            views[r_name] = ViewInput(r_name, cm, rgb_img, d_u16, T_tc, ts_ns, ts_ns)
-            cam_diags[r_name] = dg
-
-        res = run_perception_epoch(
-            wrist=views["wrist"],
-            side=views["tripod"],
-            third=views["third"],
-            config=cfg,
-            policy="merged_corroborated",
-            dwell=dwell_ok,
-            epoch_id=int(b["burst_index"]),
-        )
-
-        n_lay = int(b["n_layers"])
-        top_true = [tb for tb in b["true_blocks"] if tb["layer"] == n_lay]
-        wrist_minz_m = float(cam_diags["wrist"]["min_z_m"])
-        wrist_clips_top = float(b["wrist_to_top_range_m"]) < wrist_minz_m
-
-        # Match detected top poses against true top-layer slots (within 10 mm XY)
-        slot_preds: dict[str, str] = {}
-        for slot in (0, 1, 2):
-            st = b["layers_state"][str(n_lay)][str(slot)]
-            key = f"L{n_lay:02d}_S{slot}"
-            if not st["present"]:
-                slot_preds[key] = "OBSERVED_EMPTY"
-                continue
-            tb = next(x for x in top_true if x["slot"] == slot)
-            matched = [
-                p for p in res.poses
-                if math.hypot(p.xy_m[0] - tb["cx"], p.xy_m[1] - tb["cy"]) <= 0.012
-                and abs(p.z_top_m - tb["z1"]) <= 0.010
-            ]
-            if matched:
-                slot_preds[key] = "DISPLACED" if tb["push_mm"] >= 5.0 else "OCCUPIED_MEASURED"
-            elif wrist_clips_top:
-                slot_preds[key] = "MINZ_CLIPPED_FALLBACK_OR_AMBIGUOUS"
-            elif len(res.ambiguous_clusters) > 0:
-                slot_preds[key] = "AMBIGUOUS"
-            else:
-                slot_preds[key] = "MISSED_OR_OCCLUDED"
-
-        predictions.append({
-            "burst_id": b["burst_id"],
-            "chain_id": b["chain_id"],
-            "burst_role": b["burst_role"],
-            "n_layers": n_lay,
-            "wrist_z_m": b["wrist_z_m"],
-            "wrist_to_top_range_m": b["wrist_to_top_range_m"],
-            "wrist_min_z_m": wrist_minz_m,
-            "predicted_wrist_minz_clip_top": wrist_clips_top,
-            "wp3_status": res.status,
-            "wp3_primary_role": res.primary_role,
-            "wp3_fallback_mode": res.fallback_mode,
-            "predicted_resolved_pose_count": len(res.poses),
-            "predicted_ambiguous_cluster_count": len(res.ambiguous_clusters),
-            "true_top_layer_block_count": len(top_true),
-            "predicted_top_slot_states": slot_preds,
-            "sensor_diagnostics": cam_diags,
-        })
-    return predictions
+        z = float(b["wrist_z_m"])
+        if z not in cam_cache:
+            cam_cache[z] = build_cameras(z, rig, board_tf)
+        cams = cam_cache[z]
+        n = int(b["n_layers"])
+        runs = []
+        for k in range(n_seeds):
+            seed = base_seed + int(b["burst_index"]) * 1009 + k * 7919
+            rng = np.random.default_rng(seed)
+            ts = int(b["burst_index"]) * 1_000_000_000 + k
+            views, diags = {}, {}
+            for role, (cm, intr, T) in cams.items():
+                rgb, dep, dg = render_d435_rgbd(cm, intr, T, b["true_blocks"], params, rng)
+                views[role] = ViewInput(role, cm, rgb, dep, T, ts, ts)
+                diags[role] = {k2: dg[k2] for k2 in ("min_z_m", "valid_frac") if k2 in dg}
+            res = run_perception_epoch(wrist=views["wrist"], side=views["tripod"], third=views["third"], config=cfg,
+                                       policy="merged_corroborated", dwell=dwell_ok, epoch_id=int(b["burst_index"]) * 100 + k)
+            obs = epoch_to_observation(res)
+            claims = extract_claims(obs, n, geom)
+            sc = score_claims(claims, b["layers_state"], n)
+            runs.append({"seed": seed, "status": res.status, "n_poses": len(res.poses),
+                         "n_ambiguous": len(res.ambiguous_clusters), "claims": claims, "score": sc, "diag": diags})
+        slots = {}
+        for key in runs[0]["score"]["per_slot"]:
+            outs = [r["score"]["per_slot"][key] for r in runs]
+            claim, c_frac = _majority([str(o.get("claim")) for o in outs])
+            outcome, o_frac = _majority([o["outcome"] for o in outs])
+            slots[key] = {"truth": outs[0]["truth"], "region": outs[0]["region"], "pred_claim": claim,
+                          "pred_claim_agreement": c_frac, "pred_outcome": outcome, "pred_outcome_agreement": o_frac,
+                          "wp3_raw": [o.get("wp3_raw") for o in outs] if outs[0]["region"] == "FACADE" else None}
+        counts = {}
+        for v in slots.values():
+            counts[v["pred_outcome"]] = counts.get(v["pred_outcome"], 0) + 1
+        preds.append({"burst_id": b["burst_id"], "chain_id": b["chain_id"], "burst_role": b["burst_role"],
+                      "n_layers": n, "wrist_z_m": z, "wrist_range_minus_minz_mm": b["wrist_range_minus_minz_mm"],
+                      "statuses": [r["status"] for r in runs], "n_poses": [r["n_poses"] for r in runs],
+                      "n_ambiguous": [r["n_ambiguous"] for r in runs], "sensor_diag_seed0": runs[0]["diag"],
+                      "pred_outcome_counts": counts, "slots": slots})
+    return preds, cfg
 
 
-def render_build_sheet_pdf(
-    bursts: list[dict[str, Any]],
-    cal: CaliperBatchStats,
-    pdf_path: Path,
-    git_sha: str,
-    is_frozen: bool,
-) -> int:
-    """Render ready-to-print A4 portrait QR-coded Build-Sheet Chain PDF and verify all 42 QR codes with OpenCV."""
+# --------------------------------------------------------------------------------------------- QR + PDF
+def qr_payload(b: dict[str, Any], tag: str) -> str:
+    return f"D2P20|{b['burst_id']}|{b['chain_id']}|Z{int(round(b['wrist_z_m'] * 1000))}|{tag}"
+
+
+def qr_decodes_in_camera(text: str, qr_mm: float, dist_m: float, fx_px: float, rng: np.random.Generator) -> bool:
+    """Render the printed QR as a camera would see it (area-resampled, blurred, low contrast, noisy) and decode."""
+    import cv2
+    mat = encode_qr_matrix(text, quiet_zone=4)
+    n = mat.shape[0]
+    target = int(round(fx_px * (qr_mm / 1000.0) / dist_m))
+    big = np.kron(((1 - mat) * 255).astype(np.uint8), np.ones((12, 12), dtype=np.uint8))
+    small = cv2.resize(big, (target, target), interpolation=cv2.INTER_AREA).astype(np.float32)
+    small = cv2.GaussianBlur(small, (0, 0), 0.7)
+    small = 45.0 + small * (205.0 - 45.0) / 255.0
+    canvas = np.full((target + 120, target + 120), 120.0, dtype=np.float32)
+    canvas[60:60 + target, 60:60 + target] = small
+    canvas += rng.normal(0.0, 5.0, canvas.shape)
+    img = np.clip(canvas, 0, 255).astype(np.uint8)
+    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+    return decoded == text
+
+
+def check_qr_readability(payloads: list[str], fx_px: float, seed: int, frames: int = 5) -> dict[str, Any]:
+    """Per-frame decode rate, and whether each sheet decodes in at least one of `frames` frames.
+
+    A ~1 s flash at 15 fps gives ~15 frames, so requiring a hit within 5 simulated frames is conservative.
+    """
+    rng = np.random.default_rng(seed)
+    table = {}
+    for d in (0.30, 0.45, 0.60, 0.80):
+        hits, tries, sheets_ok = 0, 0, 0
+        for p in payloads:
+            got = False
+            for _ in range(frames):
+                tries += 1
+                if qr_decodes_in_camera(p, QR_SIZE_MM, d, fx_px, rng):
+                    hits += 1
+                    got = True
+            sheets_ok += got
+        table[f"{d:.2f}"] = {"per_frame_rate": round(hits / tries, 3), f"sheets_decoded_within_{frames}_frames": sheets_ok}
+    at_hold = table[f"{QR_HOLD_DISTANCE_M:.2f}"]
+    if at_hold[f"sheets_decoded_within_{frames}_frames"] != len(payloads) or at_hold["per_frame_rate"] < 0.5:
+        raise RuntimeError(f"QR not reliably readable at the stated {QR_HOLD_DISTANCE_M} m hold distance: {table}")
+    return {"qr_size_mm": QR_SIZE_MM, "fx_px": round(fx_px, 1), "n_sheets": len(payloads), "by_distance_m": table}
+
+
+def _draw_qr(ax, text: str) -> None:
+    render_and_verify_qr_image(text, module_px=8, quiet_zone=4)   # raises if the encoder output does not decode
+    mat = encode_qr_matrix(text, quiet_zone=4)
+    n = mat.shape[0]
+    rects = [mpatches.Rectangle((c, n - 1 - r), 1, 1) for r in range(n) for c in range(n) if mat[r, c]]
+    ax.add_collection(PatchCollection(rects, facecolor="black", edgecolor="none", linewidth=0))
+    ax.set_xlim(0, n); ax.set_ylim(0, n); ax.set_aspect("equal"); ax.axis("off")
+
+
+def _setup_page(pdf, cal, rig, meta) -> None:
+    fig = plt.figure(figsize=(8.27, 11.69))
+    lines = [
+        "THURSDAY 10 DEC - P3 BUILD-SHEET CHAIN (42 bursts)",
+        "",
+        f"Status: {meta['status']}    Frozen file sha256: {meta['frozen_sha256'][:16]}",
+        f"Code commit: {meta['git_commit'][:10]}    Block mean L x W x H: {cal.mean_length_mm:.2f} x {cal.mean_width_mm:.2f} x {cal.mean_height_mm:.2f} mm",
+        "",
+        "BEFORE THE FIRST BURST",
+        "1. Tower base: centre on the jenga_table origin mark taped during Wednesday's calibration.",
+        "   Layer 1 blocks run along table +X. WP3 assumes origin (0,0) and yaw 0; an off-centre tower",
+        "   invalidates the facade predictions (exclusion rule E1: top-layer centroid > 5 mm off).",
+        "2. Do not move the tripod or third camera after Wednesday's calibration. If either moves, stop.",
+        "3. Wrist heights on each sheet are the CAMERA depth-origin height. Fingertip height = camera z - "
+        f"{1000 * rig.cam_to_fingertip_m:.0f} mm.",
+        f"   Every height keeps >= {1000 * rig.fingertip_clearance_m:.0f} mm between fingertips and the tower top.",
+        "4. Arm moves only via /twin/motion_request, with a supervisor present and the e-stop in reach.",
+        "",
+        "EACH BURST",
+        "a. Apply the ONE edit on the sheet. Check pushes with the caliper depth rod (+/-0.5 mm).",
+        "b. Hands out of all three views. Arm stationary.",
+        f"c. Hold the sheet's QR about {100 * QR_HOLD_DISTANCE_M:.0f} cm in front of the TRIPOD camera for ~1 s, then take it away.",
+        "d. Record 3 s. The first ~1 s (QR in view) is excluded by rule; the clean 2 s is scored.",
+        "e. Phone photo of the tower from the tripod side. Tick the sheet.",
+        "",
+        "If a block falls or the tower shifts: stop the chain, photo, note the burst ID. Do not rebuild",
+        "silently; the remaining bursts are reported as not run.",
+        "",
+        f"Assumed (not measured) inputs in this pack: {', '.join(rig.assumed) if rig.assumed else 'none'}",
+    ]
+    y = 0.95
+    for i, ln in enumerate(lines):
+        fig.text(0.07, y, ln, fontsize=11 if i == 0 else 9, fontweight="bold" if i in (0, 5, 14) else "normal",
+                 family="monospace" if i else None, va="top")
+        y -= 0.028
+    pdf.savefig(fig); plt.close(fig)
+
+
+def render_build_sheet_pdf(bursts, cal, rig, pdf_path: Path, meta: dict[str, Any], payloads: dict[str, str]) -> None:
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    verified_qr_count = 0
-    watermark = "FROZEN PRE-REGISTERED PACK" if is_frozen else "PREVIEW ONLY (UNFROZEN - AWAITING 9 DEC CALIPERS)"
-
     with PdfPages(str(pdf_path)) as pdf:
+        _setup_page(pdf, cal, rig, meta)
         for b in bursts:
-            qr_img = render_and_verify_qr_image(b["qr_payload"], module_px=8, quiet_zone=4)
-            verified_qr_count += 1
+            fig = plt.figure(figsize=(8.27, 11.69))
+            col = {"PRIMARY": "#0f172a", "ANCHOR_LOW": "#7c2d12", "ANCHOR_HIGH": "#1e3a8a"}[b["burst_role"]]
+            fig.patches.append(mpatches.Rectangle((0.04, 0.935), 0.92, 0.05, transform=fig.transFigure,
+                                                  facecolor=col, edgecolor="none"))
+            fig.text(0.06, 0.968, f"{b['burst_id']} of B42   {b['chain_id']}   {b['n_layers']} layers   {b['burst_role']}",
+                     color="white", fontsize=14, fontweight="bold", va="center")
+            fig.text(0.06, 0.946, f"{meta['status']}   wrist camera z = {1000 * b['wrist_z_m']:.0f} mm   "
+                     f"fingertips at {1000 * (b['wrist_z_m'] - rig.cam_to_fingertip_m):.0f} mm   tower top {1000 * b['tower_top_z_m']:.0f} mm",
+                     color="#e2e8f0", fontsize=8.5, va="center")
+            ax_qr = fig.add_axes([45 / 210, 150 / 297, QR_SIZE_MM / 210, QR_SIZE_MM / 297])
+            _draw_qr(ax_qr, payloads[b["burst_id"]])
+            fig.text(0.5, 146 / 297, payloads[b["burst_id"]], ha="center", fontsize=7, family="monospace", color="#334155")
+            wrapped = textwrap.fill(b["instruction"], 92)
+            fig.text(0.06, 136 / 297, "ACTION", fontsize=10, fontweight="bold", va="top")
+            fig.text(0.06, 130 / 297, wrapped, fontsize=9.5, va="top", family="monospace")
 
-            fig = plt.figure(figsize=(8.27, 11.69))  # Exact A4 portrait inches
-            fig.patch.set_facecolor("white")
-
-            # Header banner
-            ax_hdr = fig.add_axes([0.05, 0.88, 0.90, 0.085])
-            ax_hdr.axis("off")
-            banner_col = "#0f172a" if b["burst_role"] == "PRIMARY_CHAIN" else "#7c2d12"
-            ax_hdr.add_patch(mpatches.FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0.015", facecolor=banner_col, edgecolor="none"))
-            ax_hdr.text(
-                0.025, 0.63,
-                f"UKRMW 2027 D2-P20  |  {b['burst_id']} / B42  ({b['chain_id']}  •  {b['n_layers']} Layers  •  Wrist z = {b['wrist_z_m']:.2f} m)",
-                color="white", fontsize=12.5, fontweight="bold", va="center",
-            )
-            ax_hdr.text(
-                0.025, 0.23,
-                f"{watermark}   |   Git: {git_sha[:10]}   |   Block L×W×H: {cal.mean_length_mm:.2f}×{cal.mean_width_mm:.2f}×{cal.mean_height_mm:.2f} mm",
-                color="#cbd5e1", fontsize=8.5, va="center",
-            )
-
-            # Action instruction callout box
-            ax_act = fig.add_axes([0.05, 0.78, 0.58, 0.085])
-            ax_act.axis("off")
-            act_bg = "#fef3c7" if "1-EDIT" in b["instruction"] else ("#ffedd5" if b["burst_role"] == "ANCHOR_ENVELOPE" else "#dcfce7")
-            act_edge = "#d97706" if "1-EDIT" in b["instruction"] else ("#ea580c" if b["burst_role"] == "ANCHOR_ENVELOPE" else "#16a34a")
-            ax_act.add_patch(mpatches.FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0.02", facecolor=act_bg, edgecolor=act_edge, linewidth=1.8))
-            ax_act.text(0.03, 0.72, f"STEP ACTION ({b['edit_code']}):", fontsize=9.5, fontweight="bold", color="#1e293b", va="center")
-            ax_act.text(0.03, 0.28, b["instruction"], fontsize=8.7, color="#0f172a", va="center", wrap=True)
-
-            # High-contrast OpenCV-verified QR code (top right — easy to flash to tripod camera!)
-            ax_qr = fig.add_axes([0.66, 0.67, 0.29, 0.20])
-            ax_qr.imshow(qr_img, cmap="gray", vmin=0, vmax=255, interpolation="nearest")
-            ax_qr.set_xticks([])
-            ax_qr.set_yticks([])
-            ax_qr.set_title("FLASH TO TRIPOD CAM (2s)", fontsize=8.5, fontweight="bold", pad=4)
-            fig.text(0.805, 0.655, b["qr_payload"], ha="center", fontsize=6.2, family="monospace", color="#334155")
-
-            # Layer-by-layer schematic table (left panel: layers 1..18 side/slot view)
-            ax_twr = fig.add_axes([0.06, 0.14, 0.56, 0.60])
-            ax_twr.set_xlim(-0.5, 3.6)
-            ax_twr.set_ylim(0.2, 19.2)
-            ax_twr.set_xticks([0, 1, 2])
-            ax_twr.set_xticklabels(["Slot 0 (-W)", "Slot 1 (Center)", "Slot 2 (+W)"], fontsize=8.5, fontweight="bold")
-            ax_twr.set_yticks(range(1, 19))
-            ax_twr.set_yticklabels([f"L{i:02d} ({'0° X' if i%2==1 else '90° Y'})" for i in range(1, 19)], fontsize=7.8)
-            ax_twr.set_title("Complete Slot Occupancy & Push Map (Bottom L01 -> Top)", fontsize=10, fontweight="bold", pad=8)
-            ax_twr.grid(axis="y", linestyle=":", alpha=0.4)
-
-            for lay in range(1, int(b["n_layers"]) + 1):
-                l_dict = b["layers_state"][str(lay)]
-                for s_idx in (0, 1, 2):
-                    st = l_dict[str(s_idx)]
+            ax = fig.add_axes([0.10, 0.05, 0.48, 0.31])
+            n = int(b["n_layers"])
+            ax.set_xlim(-0.5, 2.5); ax.set_ylim(0.4, n + 0.6)
+            ax.set_xticks([0, 1, 2]); ax.set_xticklabels(["slot 0", "slot 1", "slot 2"], fontsize=7)
+            ax.set_yticks(range(1, n + 1))
+            ax.set_yticklabels([f"L{i}{' F' if i <= FACADE_LAYERS else (' T' if i == n else '')}" for i in range(1, n + 1)],
+                               fontsize=6 if n > 12 else 7)
+            ax.set_title("Tower state after this step (F = facade layers WP3 reports, T = top)", fontsize=7.5)
+            for lay in range(1, n + 1):
+                for s in (0, 1, 2):
+                    st = b["layers_state"][str(lay)][str(s)]
                     if not st["present"]:
-                        rect = mpatches.Rectangle((s_idx - 0.42, lay - 0.40), 0.84, 0.80, fill=False, edgecolor="#ef4444", linestyle="--", linewidth=1.4)
-                        ax_twr.add_patch(rect)
-                        ax_twr.text(s_idx, lay, "EMPTY", ha="center", va="center", fontsize=7.2, color="#dc2626", fontweight="bold")
+                        ax.add_patch(mpatches.Rectangle((s - 0.42, lay - 0.4), 0.84, 0.8, fill=False, ec="#dc2626", ls="--"))
+                        ax.text(s, lay, "OUT", ha="center", va="center", fontsize=6, color="#dc2626")
                     else:
                         pm = float(st["push_mm"])
-                        fc = "#fde68a" if pm == 0 else "#38bdf8"
-                        ec = "#92400e" if pm == 0 else "#0369a1"
-                        rect = mpatches.Rectangle((s_idx - 0.42, lay - 0.40), 0.84, 0.80, facecolor=fc, edgecolor=ec, linewidth=1.2)
-                        ax_twr.add_patch(rect)
-                        lbl = "FLUSH" if pm == 0 else f"+{pm:.0f} mm"
-                        ax_twr.text(s_idx, lay, lbl, ha="center", va="center", fontsize=7.4, color="#0f172a", fontweight="bold" if pm > 0 else "normal")
-
-            # Right panel: Operator verification & logging box
-            ax_chk = fig.add_axes([0.66, 0.14, 0.29, 0.48])
-            ax_chk.axis("off")
-            ax_chk.add_patch(mpatches.FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0.02", facecolor="#f8fafc", edgecolor="#cbd5e1"))
-            lines = [
-                "LAB OPERATOR CHECKS",
+                        ax.add_patch(mpatches.Rectangle((s - 0.42, lay - 0.4), 0.84, 0.8,
+                                                        fc="#fde68a" if pm == 0 else "#7dd3fc", ec="#475569", lw=0.6))
+                        if pm:
+                            ax.text(s, lay, f"{pm:+.0f}", ha="center", va="center", fontsize=6, fontweight="bold")
+            chk = [
+                "CHECKS",
+                f"[ ] edit applied ({b['edit_code']})",
+                "[ ] pushes checked with depth rod",
+                "[ ] arm stationary, hands out",
+                "[ ] QR shown to tripod ~1 s",
+                "[ ] 3 s recorded",
+                "[ ] phone photo",
                 "",
-                f"• Burst ID: {b['burst_id']} ({b['burst_role']})",
-                f"• Tower ID: {b['chain_id']} ({b['n_layers']} layers)",
-                f"• Tower top Z: {b['tower_top_z_m']*1000:.1f} mm",
-                f"• Park wrist Z: {b['wrist_z_m']*1000:.0f} mm",
-                f"• Wrist->Top range: {b['wrist_to_top_range_m']*1000:.1f} mm",
-                f"• CoM safety margin: {b['min_com_margin_mm']:.1f} mm",
+                f"fingertip clearance {b['fingertip_clearance_mm']:.0f} mm",
+                f"wrist range - MinZ {b['wrist_range_minus_minz_mm']:.0f} mm",
+                f"CoM margin {b['min_com_margin_mm']:.1f} mm",
                 "",
-                "CAPTURE PROTOCOL (2 s):",
-                "[ ] 1. Apply single edit above",
-                "[ ] 2. Caliper/jig check push mm",
-                "[ ] 3. Confirm arm stationary",
-                "[ ] 4. Flash QR to tripod cam",
-                "[ ] 5. Record 2 s zstd burst",
-                "[ ] 6. Take GT phone photo",
-                "",
-                "Bag filename / Notes:",
-                "___________________________",
-                "___________________________",
+                "bag name / notes:",
+                "______________________",
+                "______________________",
             ]
-            y_pos = 0.94
-            for idx_l, ln in enumerate(lines):
-                ax_chk.text(
-                    0.06, y_pos, ln,
-                    fontsize=8.3 if idx_l > 0 else 9.2,
-                    fontweight="bold" if idx_l in (0, 9) else "normal",
-                    color="#0f172a", va="top",
-                )
-                y_pos -= 0.046
-
-            # Footer
-            fig.text(
-                0.05, 0.05,
-                f"ENGR7001 Shared Autonomy  •  UKRMW 2027 Poster D2-P20  •  Page {b['burst_index']} of 42  •  QR OpenCV-Verified",
-                fontsize=8.0, color="#64748b",
-            )
-            pdf.savefig(fig)
-            plt.close(fig)
-
-    return verified_qr_count
+            for i, ln in enumerate(chk):
+                fig.text(0.63, 0.355 - i * 0.021, ln, fontsize=8.5, fontweight="bold" if i == 0 else "normal", va="top")
+            fig.text(0.06, 0.02, f"UKRMW 2027 D2-P20 P3 chain - page {b['burst_index'] + 1} of 43 - frozen sha {meta['frozen_sha256'][:12]}",
+                     fontsize=7, color="#64748b")
+            pdf.savefig(fig); plt.close(fig)
 
 
-def _current_git_sha() -> str:
+# --------------------------------------------------------------------------------------------- main
+def _git(*args: str) -> str:
     try:
-        out = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], text=True).strip()
-        return out
+        return subprocess.check_output(["git", "-C", str(REPO_ROOT), *args], text=True).strip()
     except Exception:
         return "unknown"
 
 
+ANALYSIS_PLAN = {
+    "unit": "slot x burst, over the 30 PRIMARY bursts; anchors are analysed separately as a height series",
+    "real_claims": ("per burst: take every /wp3_live/scene_observation in the window [t_qr_last + 0.5 s, t_qr_last + 2.5 s], "
+                    "where t_qr_last is the last tripod frame in which this burst's QR decodes; run p3_scoring.extract_claims "
+                    "on each; the burst claim per slot is the majority, ties -> abstain."),
+    "primary_endpoint": ("simulator fidelity, per variant: fraction of claimed slots where the predicted claim equals the "
+                         "real claim (FACADE and TOP), Wilson 95% CI. Both variants are reported; the variant comparison is a "
+                         "paired McNemar test on per-slot agreement. Neither variant is chosen before the data."),
+    "secondary": ["real outcome counts (correct/abstain/push_error/phantom/dangerous/not_covered) vs predicted counts",
+                  "per-region agreement (FACADE, TOP)", "cluster bootstrap over bursts (slots in a burst are not independent)",
+                  "Cohen's kappa on claims"],
+    "expectation": "agreement >= 0.70; below 0.50 the simulator is not fit to predict WP3 facade/top behaviour",
+    "exclusions": {
+        "E1": "tower centre > 5 mm from the jenga_table origin (top-layer pose centroid or photo) -> facade claims excluded, reported",
+        "E2": "arm moving or dwell not stationary in the window -> burst excluded, reported",
+        "E3": "any camera unhealthy in the window -> burst excluded, reported",
+        "E4": "tower collapse -> that and later bursts reported as not run",
+    },
+    "no_change_after_freeze": "scoring code (p3_scoring.py), WP3 code and config, and this plan are fixed at the commit recorded here",
+}
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--caliper-csv", default=None, help="Path to measured blocks_caliper.csv from Wed 9 Dec lab")
-    ap.add_argument("--freeze", action="store_true", help="Freeze study/frozen_chain_predictions.json & final Thursday QR PDF (requires >=15 measured blocks)")
-    ap.add_argument("--dry-run-preview", action="store_true", help="Verify full 42-burst chain, QR codes, PDF & WP3 sim using nominal dims into /tmp without freezing")
-    ap.add_argument("--preview-dir", default="/tmp/preview_thursday_chain")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--caliper-csv")
+    ap.add_argument("--board-tf", help="current_board_tf.json from Wednesday's register_board run")
+    ap.add_argument("--wrist-depth-fx", type=float, help="native depth fx (px) from <wrist>/depth/camera_info at the wrist depth resolution")
+    ap.add_argument("--cam-to-fingertip-mm", type=float, help="measured vertical distance, wrist camera glass to lowest gripper point, plus 4 mm")
+    ap.add_argument("--wrist-res", default="1280x720")
+    ap.add_argument("--side-res", default="640x480")
+    ap.add_argument("--max-wrist-z", type=float, default=0.68)
+    ap.add_argument("--n-seeds", type=int, default=3)
+    ap.add_argument("--freeze", action="store_true")
+    ap.add_argument("--dry-run-preview", action="store_true")
+    ap.add_argument("--preview-dir", default="/tmp/preview_thursday_chain_v2")
+    ap.add_argument("--limit-bursts", type=int, default=0, help="preview only: simulate the first N bursts")
     args = ap.parse_args()
+    if args.freeze == args.dry_run_preview:
+        ap.error("give exactly one of --freeze or --dry-run-preview")
 
-    if not args.freeze and not args.dry_run_preview:
-        ap.error("Specify either --dry-run-preview (pre-lab pipeline verification) or --freeze --caliper-csv <measured.csv>")
+    res_w = tuple(int(v) for v in args.wrist_res.split("x"))
+    res_s = tuple(int(v) for v in args.side_res.split("x"))
+    assumed = []
+    if args.freeze:
+        missing = [n for n, v in (("--caliper-csv", args.caliper_csv), ("--board-tf", args.board_tf),
+                                  ("--wrist-depth-fx", args.wrist_depth_fx), ("--cam-to-fingertip-mm", args.cam_to_fingertip_mm)) if v is None]
+        if missing:
+            ap.error(f"freeze needs measured inputs: {', '.join(missing)}")
+        dirty = _git("status", "--porcelain", "--", "study")
+        dirty = "\n".join(l for l in dirty.splitlines() if "results/" not in l and "frozen_chain" not in l)
+        if dirty:
+            raise SystemExit(f"REFUSED: commit study/ code before freezing, so the predictions are tied to a commit:\n{dirty}")
+        if (STUDY_DIR / "frozen_chain_predictions.json").exists():
+            raise SystemExit("REFUSED: study/frozen_chain_predictions.json exists. Freezing twice is not allowed.")
+    if args.wrist_depth_fx is None:
+        args.wrist_depth_fx = {1280: 640.0, 848: 424.0, 640: 384.0, 424: 212.0}.get(res_w[0], 640.0)
+        assumed.append(f"wrist_depth_fx={args.wrist_depth_fx:.0f}px (typical)")
+    if args.cam_to_fingertip_mm is None:
+        args.cam_to_fingertip_mm = 220.0
+        assumed.append("cam_to_fingertip=220mm (guess)")
+    if args.board_tf is None:
+        assumed.append("camera poses = v1 look-at approximations")
+    rig = RigLimits(cam_to_fingertip_m=args.cam_to_fingertip_mm / 1000.0, wrist_depth_fx_px=args.wrist_depth_fx,
+                    wrist_depth_res=res_w, side_res=res_s, max_wrist_z_m=args.max_wrist_z, assumed=tuple(assumed))
 
-    git_sha = _current_git_sha()
-    seeds_data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8")) if MANIFEST_PATH.is_file() else generate_and_lock_seeds()
-    chain_seed = int(seeds_data["p3_thursday_chain"]["seed"])
+    cal = load_caliper_csv(args.caliper_csv, allow_nominal=not args.freeze)
+    if cal.is_nominal_placeholder:
+        rig = replace(rig, assumed=rig.assumed + ("block dims nominal 75x25x15",))
+    board_tf = load_board_tf(args.board_tf)
+    seeds = json.loads(MANIFEST_PATH.read_text(encoding="utf-8")) if MANIFEST_PATH.is_file() else generate_and_lock_seeds()
+    chain_seed = int(seeds["p3_thursday_chain"]["seed"])
+    fit = json.loads((STUDY_DIR / "results" / "p2_fit_12nov.json").read_text(encoding="utf-8"))
+    params = FittedD435Parameters(**fit["fitted_parameters"])
 
-    p2_fit_file = STUDY_DIR / "results" / "p2_fit_12nov.json"
-    if not p2_fit_file.is_file():
-        raise FileNotFoundError(f"Run study/sensor_model_p2.py first; missing {p2_fit_file}")
-    p2_params = FittedD435Parameters(**json.loads(p2_fit_file.read_text(encoding="utf-8"))["fitted_parameters"])
+    bursts = build_chain(cal, rig)
+    sim_bursts = bursts[: args.limit_bursts] if (args.dry_run_preview and args.limit_bursts) else bursts
+    # Two simulator variants, both frozen. The P2 oblique-incidence depth bias uses a hard-coded beta (not fitted on
+    # any bag) and alone decides whether flush facade faces read as OCCUPIED or OBSERVED_EMPTY. Thursday's real
+    # facade claims decide between the variants; neither is privileged before the data.
+    variants = {"P2_as_built": params, "P2_beta0": replace(params, beta_oblique_optical=0.0)}
+    t0 = time.perf_counter()
+    preds_by_variant, cfg = {}, None
+    for vname, vparams in variants.items():
+        preds_by_variant[vname], cfg = simulate_predictions(sim_bursts, cal, rig, board_tf, vparams, chain_seed, args.n_seeds)
+    sim_s = time.perf_counter() - t0
+
+    tripod_fx = float(build_cameras(0.5, rig, board_tf)["tripod"][0].K_f64[0, 0])
+    status = "FROZEN PRE-REGISTERED" if args.freeze else "PREVIEW - NOT FROZEN"
+    totals: dict[str, dict[str, dict[str, int]]] = {}
+    for vname, preds in preds_by_variant.items():
+        tv = totals.setdefault(vname, {})
+        for p in preds:
+            if p["burst_role"] != "PRIMARY":
+                continue
+            for v in p["slots"].values():
+                r = tv.setdefault(v["region"], {})
+                r[v["pred_outcome"]] = r.get(v["pred_outcome"], 0) + 1
+    payload = {
+        "schema": SCHEMA, "status": status, "frozen": bool(args.freeze),
+        "label": "[SYNTHETIC] predictions of WP3 behaviour, to be compared with [REAL] Thursday bursts",
+        "git_commit": _git("rev-parse", "HEAD"), "scorer_version": SCORER_VERSION,
+        "wp3_preset": WP3_PRESET, "wp3_config_hash": config_hash(cfg),
+        "caliper_stats": asdict(cal), "rig_limits": {**asdict(rig), "wrist_minz_m": round(rig.wrist_minz_m, 4)},
+        "board_tf": args.board_tf, "p2_fitted_parameters": asdict(params), "p3_chain_seed": chain_seed,
+        "n_seeds_per_burst": args.n_seeds, "simulation_seconds": round(sim_s, 1),
+        "simulator_variants": {k: {"beta_oblique_optical": v.beta_oblique_optical} for k, v in variants.items()},
+        "predicted_outcomes_primary_by_region": totals, "analysis_plan": ANALYSIS_PLAN,
+        "bursts": [{k: v for k, v in b.items() if k != "true_blocks"} for b in bursts],
+        "predictions": preds_by_variant,
+    }
+    blob = (json.dumps(payload, indent=1, sort_keys=False) + "\n").encode("utf-8")
+    frozen_sha = hashlib.sha256(blob).hexdigest()
+    tag = frozen_sha[:8]
+    payloads = {b["burst_id"]: qr_payload(b, tag) for b in bursts}
+    qr_check = check_qr_readability(list(payloads.values()), tripod_fx, chain_seed)
+    meta = {"status": status, "frozen_sha256": frozen_sha, "git_commit": payload["git_commit"]}
 
     if args.freeze:
-        cal = load_caliper_csv(args.caliper_csv, allow_nominal=False)
-        bursts = build_42_burst_chain(cal)
-        preds = simulate_chain_predictions(bursts, cal, p2_params, chain_seed)
-
-        chain_json_path = STUDY_DIR / "results" / "build_sheet_chain.json"
-        pdf_path = STUDY_DIR / "results" / "thursday_10dec_build_sheet_chain_QR.pdf"
-        frozen_path = STUDY_DIR / "frozen_chain_predictions.json"
-
-        n_qr = render_build_sheet_pdf(bursts, cal, pdf_path, git_sha, is_frozen=True)
-        chain_payload = {
-            "schema": "ukrmw2027_p3_build_sheet_chain_v1",
-            "status": "FROZEN_PRE_REGISTERED",
-            "git_commit": git_sha,
-            "caliper_stats": asdict(cal),
-            "n_bursts": len(bursts),
-            "n_qr_verified_opencv": n_qr,
-            "bursts": bursts,
-        }
-        chain_json_path.write_text(json.dumps(chain_payload, indent=2) + "\n", encoding="utf-8")
-
-        frozen_payload = {
-            "schema": "ukrmw2027_p3_frozen_predictions_v1",
-            "label": "[SYNTHETIC · sensor-validated]",
-            "frozen": True,
-            "git_commit": git_sha,
-            "p3_chain_seed": chain_seed,
-            "caliper_csv_sha256": cal.csv_sha256,
-            "caliper_stats": asdict(cal),
-            "p2_fitted_parameters": asdict(p2_params),
-            "predictions": preds,
-        }
-        frozen_path.write_text(json.dumps(frozen_payload, indent=2) + "\n", encoding="utf-8")
-        print(f"[P3] FROZEN 42-burst predictions -> {frozen_path} (QR verified: {n_qr}/42)")
-        return
-
-    # --dry-run-preview mode: verifies entire chain + QR + PDF + WP3 sim without prematurely freezing!
-    cal = load_caliper_csv(args.caliper_csv, allow_nominal=True)
-    bursts = build_42_burst_chain(cal)
-    preds = simulate_chain_predictions(bursts, cal, p2_params, chain_seed)
-    prev_dir = Path(args.preview_dir)
-    prev_dir.mkdir(parents=True, exist_ok=True)
-    pdf_path = prev_dir / "preview_unfrozen_thursday_chain_QR.pdf"
-    n_qr = render_build_sheet_pdf(bursts, cal, pdf_path, git_sha, is_frozen=False)
-
-    # Save structural chain template metadata in study/results explicitly marked UNFROZEN
-    unfrozen_meta = {
-        "schema": "ukrmw2027_p3_build_sheet_template_v1",
-        "frozen": False,
-        "status": "AWAITING_WED_9DEC_AMAZON_JENGA_CALIPER_CSV",
-        "git_commit": git_sha,
-        "n_bursts": len(bursts),
-        "n_primary_chain_steps": sum(1 for b in bursts if b["burst_role"] == "PRIMARY_CHAIN"),
-        "n_anchor_envelope_bursts": sum(1 for b in bursts if b["burst_role"] == "ANCHOR_ENVELOPE"),
-        "n_qr_verified_opencv": n_qr,
-        "min_com_safety_margin_mm_across_all_steps": min(b["min_com_margin_mm"] for b in bursts),
-        "preview_nominal_summary": {
-            "wrist_minz_clipped_bursts": sum(1 for p in preds if p["predicted_wrist_minz_clip_top"]),
-            "wp3_ok_bursts": sum(1 for p in preds if p["wp3_status"] == "ok"),
-        },
-        "freeze_command_after_wed_lab": (
-            "python3 study/build_sheet_chain.py --caliper-csv /path/to/filled_blocks_caliper.csv --freeze"
-        ),
-    }
-    out_meta = STUDY_DIR / "results" / "p3_chain_template_status.json"
-    out_meta.parent.mkdir(parents=True, exist_ok=True)
-    out_meta.write_text(json.dumps(unfrozen_meta, indent=2) + "\n", encoding="utf-8")
-    print(f"[P3] PREVIEW VERIFIED: 42/42 bursts stable (min CoM margin={unfrozen_meta['min_com_safety_margin_mm_across_all_steps']} mm), "
-          f"{n_qr}/42 QR codes OpenCV-verified, preview PDF={pdf_path} ({pdf_path.stat().st_size} bytes)")
-    print(f"[P3] Guardrail intact: study/frozen_chain_predictions.json NOT created yet (waiting on tonight's blocks_caliper.csv).")
+        out_json = STUDY_DIR / "frozen_chain_predictions.json"
+        out_pdf = STUDY_DIR / "results" / "thursday_10dec_build_sheet_chain_QR.pdf"
+    else:
+        d = Path(args.preview_dir); d.mkdir(parents=True, exist_ok=True)
+        out_json = d / "preview_chain_predictions.json"
+        out_pdf = d / "preview_thursday_chain_QR.pdf"
+    out_json.write_bytes(blob)
+    (out_json.parent / (out_json.name + ".sha256")).write_text(f"{frozen_sha}  {out_json.name}\n", encoding="utf-8")
+    render_build_sheet_pdf(bursts, cal, rig, out_pdf, meta, payloads)
+    summary = {"status": status, "json": str(out_json), "sha256": frozen_sha, "pdf": str(out_pdf),
+               "simulated_bursts": len(sim_bursts), "simulation_seconds": round(sim_s, 1), "qr_check": qr_check,
+               "assumed": list(rig.assumed), "wrist_minz_m": round(rig.wrist_minz_m, 4),
+               "wrist_heights": sorted({(b["burst_role"], b["n_layers"], b["wrist_z_m"]) for b in bursts}),
+               "predicted_outcomes_primary_by_region": totals}
+    (out_json.parent / "p3_chain_run_summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":

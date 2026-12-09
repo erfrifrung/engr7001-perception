@@ -25,6 +25,7 @@ import copy
 import csv
 from dataclasses import asdict
 import json
+import zlib
 import math
 import os
 from pathlib import Path
@@ -50,7 +51,7 @@ from wp3_live import ViewInput, configure_single_thread_libs, preset_config, run
 from wp3_live.config import BlockSpec  # noqa: E402
 from wp3_live.contract import build_atomic_scene_payload  # noqa: E402
 from wp3_live.dwell_gate import DwellStatus  # noqa: E402
-from wp3_live.fusion_tracker import WP3TemporalTracker  # noqa: E402
+from wp3_live.fusion_tracker import WP3TemporalTracker, tracker_from_config  # noqa: E402
 from wp3_live.geometry_cache import CameraModel, CameraModelCache  # noqa: E402
 
 import twin_grasp as tg  # noqa: E402  (read-only import of XY_MARGIN, Z_ABOVE_TOP, Z_BELOW_BOTTOM, MAX_GRIP_WIDTH)
@@ -395,28 +396,16 @@ def run_wp3_for_task(
     cfg_v32 = preset_config("printed_jenga")
     cfg_v32.calib_epoch = "p1_counterfactual_cal_v1"
     cfg_v32.require_fk_for_moving_wrist = False
-    cfg_v32.roi_xyz_max = (0.18, 0.18, 0.30)
 
     cfg_v31 = copy.deepcopy(cfg_v32)
     cfg_v31.retire_on_observed_free = False
     cfg_v31.thresholds = copy.deepcopy(cfg_v32.thresholds)
 
-    tracker_v32 = WP3TemporalTracker(
-        cfg_v32.block, cfg_v32.thresholds,
-        persistent_joint_occlusion=True,
-        reanchor_after=2,
-        merge_overlapping=True,
-        retire_on_observed_free=True,
-        hidden_retire_max_s=60.0,
-        free_confirm_frames=3,
-    )
-    tracker_v31 = WP3TemporalTracker(
-        cfg_v31.block, cfg_v31.thresholds,
-        persistent_joint_occlusion=False,
-        reanchor_after=2,
-        merge_overlapping=True,
-        retire_on_observed_free=False,  # V3.1 FAULT_MATRIX #12: retires hidden tracks after retire_s = 3.0 s!
-    )
+    # Built exactly as the live node builds it (fusion_tracker.tracker_from_config). V3.1 = same config with the
+    # two V3.1 behaviours restored: no physical-overlap merge, hidden tracks retired on timeout (FAULT_MATRIX #12).
+    cfg_v31.tracker_merge_overlapping = False
+    tracker_v32 = tracker_from_config(cfg_v32)
+    tracker_v31 = tracker_from_config(cfg_v31)
 
     dwell_ok = DwellStatus(True, True, True, True, 0.0, 0.1, 0.2, 80.0, "ok")
     blocks = task_spec["blocks"]
@@ -447,13 +436,13 @@ def run_wp3_for_task(
             now_s = ts_ns * 1e-9
             tracks_32 = tracker_v32.update(
                 last_ep.poses, last_ep.pose_sources, ts_ns, now_s,
-                all_streams_healthy=True, pose_side_visible=last_ep.pose_side_visible,
-                ambiguous_clusters=last_ep.ambiguous_clusters, free_space=last_ep.free_space,
+            side_fresh_global=True, pose_side_visible=last_ep.pose_side_visible,
+            free_space=last_ep.free_space,
             )
             tracks_31 = tracker_v31.update(
                 last_ep.poses, last_ep.pose_sources, ts_ns, now_s,
-                all_streams_healthy=True, pose_side_visible=last_ep.pose_side_visible,
-                ambiguous_clusters=last_ep.ambiguous_clusters, free_space=last_ep.free_space,
+            side_fresh_global=True, pose_side_visible=last_ep.pose_side_visible,
+            free_space=last_ep.free_space,
             )
         assert last_ep is not None
         snap_32 = build_atomic_scene_payload(last_ep, tracks_32, cfg_v32, epoch_id=3, publish_stamp_ns=300_000_000, code_hash="6a9f57f")
@@ -484,13 +473,13 @@ def run_wp3_for_task(
         )
         tracks_32 = tracker_v32.update(
             last_ep.poses, last_ep.pose_sources, ts_ns, t_s,
-            all_streams_healthy=True, pose_side_visible=last_ep.pose_side_visible,
-            ambiguous_clusters=last_ep.ambiguous_clusters, free_space=last_ep.free_space,
+            side_fresh_global=True, pose_side_visible=last_ep.pose_side_visible,
+            free_space=last_ep.free_space,
         )
         tracks_31 = tracker_v31.update(
             last_ep.poses, last_ep.pose_sources, ts_ns, t_s,
-            all_streams_healthy=True, pose_side_visible=last_ep.pose_side_visible,
-            ambiguous_clusters=last_ep.ambiguous_clusters, free_space=last_ep.free_space,
+            side_fresh_global=True, pose_side_visible=last_ep.pose_side_visible,
+            free_space=last_ep.free_space,
         )
     assert last_ep is not None
     snap_32 = build_atomic_scene_payload(last_ep, tracks_32, cfg_v32, epoch_id=len(schedule_s), publish_stamp_ns=int(6e9), code_hash="6a9f57f")
@@ -1150,6 +1139,8 @@ def main() -> None:
     ap.add_argument("--max-towers", type=int, default=10)
     ap.add_argument("--ros-domain-id", type=int, default=89)
     ap.add_argument("--out-dir", default=str(STUDY_DIR / "results"))
+    ap.add_argument("--beta-oblique", type=float, default=None,
+                    help="override the P2 hard-coded oblique depth bias (sensitivity check; e.g. 0)")
     args = ap.parse_args()
 
     os.environ["ROS_DOMAIN_ID"] = str(args.ros_domain_id)
@@ -1165,6 +1156,10 @@ def main() -> None:
     if not p2_fit_path.is_file():
         raise FileNotFoundError(f"Run study/sensor_model_p2.py first: missing {p2_fit_path}")
     p2_params = FittedD435Parameters(**json.loads(p2_fit_path.read_text(encoding="utf-8"))["fitted_parameters"])
+    if args.beta_oblique is not None:
+        from dataclasses import replace as _dc_replace
+        p2_params = _dc_replace(p2_params, beta_oblique_optical=float(args.beta_oblique))
+        print(f"[P1] SENSITIVITY: beta_oblique_optical overridden to {args.beta_oblique}")
     cams = _make_fast_study_cameras(wrist_height_m=0.481)
 
     print(f"[P1] Launching isolated headless MoveIt 2 in ROS_DOMAIN_ID={args.ros_domain_id} (zero motion commands)...")
@@ -1183,7 +1178,7 @@ def main() -> None:
             tower = generate_tower_and_tasks(seed, t_idx)
             for task_name in TASKS:
                 task_spec = tower["tasks"][task_name]
-                wp3_out = run_wp3_for_task(task_spec, cams, p2_params, seed + hash(task_name) % 997)
+                wp3_out = run_wp3_for_task(task_spec, cams, p2_params, seed + zlib.crc32(task_name.encode()) % 997)
 
                 c0_path_len: float | None = None
                 for cond in CONDITIONS:
