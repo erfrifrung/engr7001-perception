@@ -23,6 +23,7 @@ setup(
     entry_points={
         "console_scripts": [
             "wp3_live_node = wp3_live_perception.live_node:main",
+            "wp3_layered_cloud = wp3_live_perception.layered_cloud_node:main",
         ],
     },
 )
