@@ -59,6 +59,7 @@ from wp3_live.geometry_cache import CameraModelCache, StaticTFCache  # noqa: E40
 from wp3_live.gpu_boundary_generator import AsyncBoundaryWorker, GPUBoundaryGenerator  # noqa: E402
 from wp3_live.gpu_env_stitcher import AsyncStitchWorker, MultiViewEnvironmentStitcher, epoch_tag  # noqa: E402
 from wp3_live.stitch_process import make_stitch_worker
+from wp3_live.shm_ingest_client import select_nearest_stamp  # noqa: E402
 from wp3_live.advisory_process import make_advisory_workers
 from wp3_live.shm_ingest_client import ShmIngestClient
 from wp3_live.cpp_bridge import cpp_core_status, get_cpp_core  # noqa: E402
@@ -590,7 +591,7 @@ class WP3LivePerceptionNode(Node):
                 np.array([g["wx"], g["wy"], g["wz"]], dtype=np.float64),
             )
 
-    def _select_pair_shm(self, role: str, now_s: float) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    def _select_pair_shm(self, role: str, now_s: float, target_stamp_ns: int | None = None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         client = self._shm_client
         if client is None:
             return None, {"status": "shm_not_configured"}
@@ -600,7 +601,12 @@ class WP3LivePerceptionNode(Node):
         cm_raw = client.read_camera_model(role)
         if cm_raw is None:
             return None, {"status": "waiting_camera_info"}
-        meta = client.read_latest_pair_meta(role, max_skew_ms=self.cfg.thresholds.max_pair_skew_s * 1000.0)
+        meta = client.read_latest_pair_meta(
+            role,
+            max_skew_ms=self.cfg.thresholds.max_pair_skew_s * 1000.0,
+            target_stamp_ns=target_stamp_ns,
+            max_back_ns=self._cross_view_max_back_ns(),
+        )
         if meta is None:
             return None, {"status": "waiting_streams"}
         rgb_d, dep_d = client.copy_pair_arrays(meta)
@@ -656,9 +662,20 @@ class WP3LivePerceptionNode(Node):
             "ingest": "cpp_shm",
         }
 
-    def _select_pair(self, role: str, now_s: float) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    def _cross_view_max_back_ns(self) -> int:
+        # Cross-view pairing may pick an older complete pair only within the cross-view skew budget.
+        return int(self.cfg.thresholds.max_cross_view_skew_s * 1e9)
+
+    def _select_pair(self, role: str, now_s: float, target_stamp_ns: int | None = None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """Select one complete RGB+depth pair for ``role``.
+
+        ``target_stamp_ns`` (the primary wrist exposure) enables cross-view pairing: the buffered pair
+        nearest that stamp is used instead of blindly the newest, so free-running cameras whose newest
+        frame is one period ahead of the wrist are not rejected as ``cross_view_skew``. The watchdog
+        still judges freshness of the selected frame and the skew limit is unchanged.
+        """
         if self._use_cpp_ingest:
-            return self._select_pair_shm(role, now_s)
+            return self._select_pair_shm(role, now_s, target_stamp_ns)
         if self._use_cpp_ingest:
             sel_new, _ = self._select_pair_shm(role, self._now_s())
             return sel_new if sel_new is not None else base
@@ -674,6 +691,8 @@ class WP3LivePerceptionNode(Node):
             max_skew_ns = self.cfg.thresholds.max_pair_skew_s * 1e9
             if latest_common is not None and min(latest_rgb, latest_depth) - latest_common <= max_skew_ns:
                 h_rgb = h_dep = latest_common
+                if target_stamp_ns is not None:
+                    h_rgb = h_dep = select_nearest_stamp(common, target_stamp_ns, self._cross_view_max_back_ns())
             else:
                 # Preserve tolerance for inputs whose RGB and depth stamps differ.
                 h_rgb, h_dep = min(
@@ -866,13 +885,20 @@ class WP3LivePerceptionNode(Node):
         now_ns = self.get_clock().now().nanoseconds
         now_s = now_ns * 1e-9
         wrist_sel, wrist_h = self._select_pair("wrist", now_s)
-        side_sel, side_h = self._select_pair("side", now_s)
+        # Pair the fixed cameras to the wrist exposure (nearest buffered stamp) only while the wrist is usable;
+        # otherwise keep newest-frame selection so the side_only fallback is never pulled back in time.
+        pair_target_ns = (
+            int(wrist_sel["h_rgb"])
+            if wrist_sel is not None and wrist_sel.get("is_fresh") and not wrist_sel.get("is_frozen")
+            else None
+        )
+        side_sel, side_h = self._select_pair("side", now_s, pair_target_ns)
 
         third_sel = None
         cam_health = {"wrist": wrist_h, "side": side_h}
         sels = [wrist_sel, side_sel]
         if self.third_ns:
-            third_sel, third_h = self._select_pair("third", now_s)
+            third_sel, third_h = self._select_pair("third", now_s, pair_target_ns)
             cam_health["third"] = third_h
             sels.append(third_sel)
         pair_sig = tuple(sel["h_rgb"] if sel is not None else -1 for sel in sels)
