@@ -292,8 +292,20 @@ class ShmIngestClient:
         self.torn_drops += 1
         return None
 
-    def read_latest_pair_meta(self, role: str, max_skew_ms: float = 40.0) -> dict[str, Any] | None:
-        """Find best timestamp-paired (rgb_slot, depth_slot) WITHOUT copying pixels yet."""
+    def read_latest_pair_meta(
+        self,
+        role: str,
+        max_skew_ms: float = 40.0,
+        target_stamp_ns: int | None = None,
+        max_back_ns: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Find best timestamp-paired (rgb_slot, depth_slot) WITHOUT copying pixels yet.
+
+        Default: the newest RGB frame that has a depth partner within ``max_skew_ms``.
+        With ``target_stamp_ns`` (cross-view pairing): among complete pairs no older than
+        ``newest_pair - max_back_ns``, pick the one whose RGB stamp is nearest the target.
+        Freshness is still judged on the selected frame by the caller's watchdog.
+        """
         if self._mm is None:
             return None
         cam_idx = _ROLE_TO_IDX.get(role)
@@ -305,7 +317,7 @@ class ShmIngestClient:
             return None
         # Newest RGB first; find closest depth within max_skew_ms
         rgbs.sort(key=lambda x: x[2], reverse=True)
-        best = None
+        pairs: list[dict[str, Any]] = []
         for r_i, r_seq, r_st, r_rx in rgbs:
             best_d = None
             best_dt = 1e18
@@ -315,7 +327,7 @@ class ShmIngestClient:
                     best_dt = dt_ms
                     best_d = (d_i, d_seq, d_st, d_rx)
             if best_d is not None and best_dt <= max_skew_ms:
-                best = {
+                pairs.append({
                     "cam_idx": cam_idx,
                     "role": role,
                     "rgb_slot": r_i,
@@ -327,9 +339,14 @@ class ShmIngestClient:
                     "h_dep": best_d[2],
                     "rx_dep_ns": best_d[3],
                     "pair_skew_ms": best_dt,
-                }
-                break
-        return best
+                })
+                if target_stamp_ns is None:
+                    break
+        if not pairs:
+            return None
+        if target_stamp_ns is None:
+            return pairs[0]
+        return select_nearest_stamp(pairs, int(target_stamp_ns), max_back_ns, key=lambda p: int(p["h_rgb"]))
 
     def copy_pair_arrays(self, pair_meta: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Copy out the RGB and Depth arrays for a previously selected pair_meta."""
@@ -390,3 +407,18 @@ class ShmIngestClient:
             out.append({"stamp_ns": int(stamp_ns), "rx_ns": int(rx_ns), "wx": float(wx), "wy": float(wy), "wz": float(wz)})
         out.sort(key=lambda x: x["stamp_ns"])
         return out
+
+
+def select_nearest_stamp(items, target_ns: int, max_back_ns: int | None, key=lambda x: int(x)):
+    """Cross-view pairing helper: the item whose stamp is nearest ``target_ns``.
+
+    Only items no older than ``newest - max_back_ns`` are considered, so pairing can never pull a
+    stream further back than the cross-view skew budget. Ties go to the newer item.
+    """
+    items = list(items)
+    if not items:
+        return None
+    newest = max(key(it) for it in items)
+    if max_back_ns is not None:
+        items = [it for it in items if key(it) >= newest - int(max_back_ns)]
+    return min(items, key=lambda it: (abs(key(it) - int(target_ns)), -key(it)))
