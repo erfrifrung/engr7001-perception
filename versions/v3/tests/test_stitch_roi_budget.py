@@ -21,7 +21,7 @@ def test_point_budget_prefers_the_workspace(monkeypatch):
 
     class V:                                    # bypass camera extraction: feed points straight in
         pass
-    st._extract_view = lambda v: (pts, np.zeros((n, 3), np.float32), np.tile([0, 0, 1.0], (n, 1)).astype(np.float32),
+    st._extract_view = lambda v, workspace_only=False: (pts, np.zeros((n, 3), np.float32), np.tile([0, 0, 1.0], (n, 1)).astype(np.float32),
                                   np.ones(n, np.float32))
     st.voxel_roi_m = st.voxel_env_m = 1e-4      # keep points distinct
     out = st.stitch({"tripod": V()})

@@ -13,7 +13,7 @@ import mmap
 import os
 import struct
 import time
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 
@@ -239,7 +239,7 @@ class ShmIngestClient:
                 out.append((s_i, int(seq), int(stamp_ns), int(rx_ns)))
         return out
 
-    def _copy_slot_image(self, cam_idx: int, kind: str, slot_i: int) -> dict[str, Any] | None:
+    def _copy_slot_image(self, cam_idx: int, kind: str, slot_i: int, *, copy_pixels: bool = True) -> dict[str, Any] | None:
         """Copy out a single slot and verify seq_before == seq_after (never retains SHM view)."""
         assert self._mm is not None
         cam_base = self._offsets["off_cams"] + cam_idx * self._offsets["stride_cam"]
@@ -258,7 +258,7 @@ class ShmIngestClient:
             if w == 0 or h == 0 or data_bytes == 0:
                 return None
             # Copy raw bytes out of SHM (safe owned buffer)
-            raw = bytes(self._mm[off + data_off : off + data_off + data_bytes])
+            raw = self._mm[off + data_off : off + data_off + data_bytes]
             s2 = struct.unpack_from("<Q", self._mm, off)[0]
             if s1 != s2 or (s2 & 1):
                 self.torn_retries += 1
@@ -266,16 +266,16 @@ class ShmIngestClient:
             enc = _ENC_MAP.get(int(enc_code), "unknown")
             if kind == "rgb":
                 if enc == "rgb8" and step == w * 3:
-                    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3).copy()
+                    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
                 elif enc == "bgr8" and step == w * 3:
-                    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)[:, :, ::-1].copy()
+                    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)[:, :, ::-1]
                 else:
                     return None
             else:
                 if enc == "16UC1" and step == w * 2:
-                    arr = np.frombuffer(raw, dtype=np.uint16).reshape(h, w).copy()
+                    arr = np.frombuffer(raw, dtype=np.uint16).reshape(h, w)
                 elif enc == "32FC1" and step == w * 4:
-                    arr = np.frombuffer(raw, dtype=np.float32).reshape(h, w).copy()
+                    arr = np.frombuffer(raw, dtype=np.float32).reshape(h, w)
                 else:
                     return None
             return {
@@ -287,7 +287,7 @@ class ShmIngestClient:
                 "height": int(h),
                 "encoding": enc,
                 "frame_id": _decode_cstr(fid_b),
-                "array": arr,
+                "array": arr.copy() if copy_pixels else arr,
             }
         self.torn_drops += 1
         return None
@@ -301,23 +301,34 @@ class ShmIngestClient:
     ) -> dict[str, Any] | None:
         """Find best timestamp-paired (rgb_slot, depth_slot) WITHOUT copying pixels yet.
 
-        Default: the newest RGB frame that has a depth partner within ``max_skew_ms``.
+        Default: the newest RGB frame that has a depth partner within ``max_skew_ms`` (the pose pipeline's policy).
         With ``target_stamp_ns`` (cross-view pairing): among complete pairs no older than
         ``newest_pair - max_back_ns``, pick the one whose RGB stamp is nearest the target.
         Freshness is still judged on the selected frame by the caller's watchdog.
         """
-        if self._mm is None:
+        if target_stamp_ns is None:
+            return next(self._iter_pair_candidates(role, max_skew_ms), None)
+        pairs = list(self._iter_pair_candidates(role, max_skew_ms))
+        if not pairs:
             return None
+        return select_nearest_stamp(pairs, int(target_stamp_ns), max_back_ns, key=lambda p: int(p["h_rgb"]))
+
+    def read_pair_candidates(self, role: str, max_skew_ms: float = 40.0) -> list[dict[str, Any]]:
+        """Return recent matching pairs newest RGB first, without reading frame payloads."""
+        return list(self._iter_pair_candidates(role, max_skew_ms))
+
+    def _iter_pair_candidates(self, role: str, max_skew_ms: float) -> Iterator[dict[str, Any]]:
+        if self._mm is None:
+            return
         cam_idx = _ROLE_TO_IDX.get(role)
         if cam_idx is None:
-            return None
+            return
         rgbs = self._read_slot_meta_all(cam_idx, "rgb")
         deps = self._read_slot_meta_all(cam_idx, "depth")
         if not rgbs or not deps:
-            return None
+            return
         # Newest RGB first; find closest depth within max_skew_ms
         rgbs.sort(key=lambda x: x[2], reverse=True)
-        pairs: list[dict[str, Any]] = []
         for r_i, r_seq, r_st, r_rx in rgbs:
             best_d = None
             best_dt = 1e18
@@ -327,7 +338,7 @@ class ShmIngestClient:
                     best_dt = dt_ms
                     best_d = (d_i, d_seq, d_st, d_rx)
             if best_d is not None and best_dt <= max_skew_ms:
-                pairs.append({
+                yield {
                     "cam_idx": cam_idx,
                     "role": role,
                     "rgb_slot": r_i,
@@ -339,20 +350,15 @@ class ShmIngestClient:
                     "h_dep": best_d[2],
                     "rx_dep_ns": best_d[3],
                     "pair_skew_ms": best_dt,
-                })
-                if target_stamp_ns is None:
-                    break
-        if not pairs:
-            return None
-        if target_stamp_ns is None:
-            return pairs[0]
-        return select_nearest_stamp(pairs, int(target_stamp_ns), max_back_ns, key=lambda p: int(p["h_rgb"]))
+                }
 
-    def copy_pair_arrays(self, pair_meta: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """Copy out the RGB and Depth arrays for a previously selected pair_meta."""
+    def copy_pair_arrays(
+        self, pair_meta: dict[str, Any], *, copy_pixels: bool = True,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Copy stable slots. The optional read-only arrays reference owned bytes, never SHM."""
         cam_idx = int(pair_meta["cam_idx"])
-        rgb = self._copy_slot_image(cam_idx, "rgb", int(pair_meta["rgb_slot"]))
-        dep = self._copy_slot_image(cam_idx, "depth", int(pair_meta["depth_slot"]))
+        rgb = self._copy_slot_image(cam_idx, "rgb", int(pair_meta["rgb_slot"]), copy_pixels=copy_pixels)
+        dep = self._copy_slot_image(cam_idx, "depth", int(pair_meta["depth_slot"]), copy_pixels=copy_pixels)
         if rgb is None or dep is None:
             return None, None
         return rgb, dep

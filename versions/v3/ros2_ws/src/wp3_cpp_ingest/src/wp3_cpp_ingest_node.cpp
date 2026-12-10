@@ -10,13 +10,16 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstddef>
 #include <cstring>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +28,7 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/string.hpp>
 
 namespace {
 
@@ -92,6 +96,7 @@ class WP3CppIngestNode : public rclcpp::Node {
     };
     for (const auto& [idx, ns] : cams) {
       if (ns.empty()) continue;
+      configured_[idx] = true;
       rgb_subs_.push_back(this->create_subscription<sensor_msgs::msg::Image>(
           ns + "/color/image_raw", img_qos,
           [this, idx](sensor_msgs::msg::Image::ConstSharedPtr msg) { this->on_rgb(idx, msg); },
@@ -129,12 +134,16 @@ class WP3CppIngestNode : public rclcpp::Node {
         },
         cb_group_);
 
+    health_pub_ = this->create_publisher<std_msgs::msg::String>(
+        "/wp3_live/ingest_health", rclcpp::QoS(1).reliable().transient_local());
+    health_timer_ = this->create_wall_timer(std::chrono::milliseconds(500), [this]() { publish_health(); });
+
     // Mark SHM fully ready AFTER all subscriptions & offsets are initialized
     shm_->hdr.producer_heartbeat_mono_ns.store(monotonic_ns(), std::memory_order_release);
     shm_->hdr.ready.store(1u, std::memory_order_release);
 
     RCLCPP_INFO(this->get_logger(),
-                "wp3_cpp_ingest READY: shm=%s bytes=%zu pid=%lu gen=%lu",
+                "WP3 shared memory initialized: shm=%s bytes=%zu pid=%lu gen=%lu; see /wp3_live/ingest_health for camera readiness",
                 shm_name_.c_str(), sizeof(wp3_shm::ShmLayout),
                 static_cast<unsigned long>(shm_->hdr.producer_pid),
                 static_cast<unsigned long>(shm_->hdr.producer_generation));
@@ -154,6 +163,50 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
  private:
+  void publish_health() {
+    constexpr const char* roles[] = {"wrist", "tripod", "third"};
+    constexpr int64_t max_receive_age_ns = 1'000'000'000LL;
+    const auto now = monotonic_ns();
+    const auto fresh = [now](const auto& value) {
+      const int64_t received = value.load(std::memory_order_relaxed);
+      return received > 0 && now - received <= max_receive_age_ns;
+    };
+    std::ostringstream roles_json;
+    std::string missing;
+    int count = 0;
+    for (size_t index = 0; index < configured_.size(); ++index) {
+      if (index > 0) roles_json << ',';
+      const bool rgb = fresh(last_rgb_[index]);
+      const bool depth = fresh(last_depth_[index]);
+      const bool info = has_info_[index].load(std::memory_order_relaxed);
+      const bool configured = configured_[index];
+      count += configured;
+      if (configured && !(rgb && depth && info)) {
+        if (!missing.empty()) missing += ", ";
+        missing += roles[index];
+        if (!rgb) missing += "/rgb";
+        if (!depth) missing += "/depth";
+        if (!info) missing += "/camera_info";
+      }
+      roles_json << '"' << roles[index] << "\":{\"configured\":" << std::boolalpha << configured
+                 << ",\"rgb_recent\":" << rgb << ",\"depth_recent\":" << depth
+                 << ",\"camera_info\":" << info << '}';
+    }
+    const bool ready = count > 0 && missing.empty();
+    if (ready && !ready_logged_) {
+      RCLCPP_INFO(get_logger(), "Camera ingest ready: %d configured views", count);
+      ready_logged_ = true;
+    } else if (!ready) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Camera ingest waiting for: %s",
+                           count > 0 ? missing.c_str() : "camera configuration");
+      ready_logged_ = false;
+    }
+    std_msgs::msg::String message;
+    message.data = std::string("{\"configured_ready\":") + (ready ? "true" : "false") +
+        ",\"all_three_ready\":" + (ready && count == 3 ? "true" : "false") + ",\"views\":{" + roles_json.str() + "}}";
+    health_pub_->publish(message);
+  }
+
   void init_shm() {
     shm_fd_ = shm_open(shm_name_.c_str(), O_CREAT | O_RDWR, 0666);
     if (shm_fd_ < 0) {
@@ -229,12 +282,16 @@ class WP3CppIngestNode : public rclcpp::Node {
     slot.height = msg->height;
     slot.step = msg->step;
     slot.data_bytes = static_cast<uint32_t>(nbytes);
-    slot.encoding_code = parse_encoding(msg->encoding);
+    const auto encoding = parse_encoding(msg->encoding);
+    slot.encoding_code = encoding;
     copy_cstr(slot.frame_id, sizeof(slot.frame_id), msg->header.frame_id);
     std::memcpy(slot.data, msg->data.data(), nbytes);
 
     std::atomic_thread_fence(std::memory_order_release);
     slot.seq.store(s + 2, std::memory_order_release);  // even = published
+    if (stamp_ns > 0 && (encoding == wp3_shm::kEncRgb8 || encoding == wp3_shm::kEncBgr8)) {
+      last_rgb_[cam_idx].store(rx_mono, std::memory_order_relaxed);
+    }
     ch.rgb_rx_count.fetch_add(1, std::memory_order_relaxed);
     shm_->hdr.producer_heartbeat_mono_ns.store(rx_mono, std::memory_order_relaxed);
     shm_->hdr.global_frame_seq.fetch_add(1, std::memory_order_release);
@@ -267,12 +324,16 @@ class WP3CppIngestNode : public rclcpp::Node {
     slot.height = msg->height;
     slot.step = msg->step;
     slot.data_bytes = static_cast<uint32_t>(nbytes);
-    slot.encoding_code = parse_encoding(msg->encoding);
+    const auto encoding = parse_encoding(msg->encoding);
+    slot.encoding_code = encoding;
     copy_cstr(slot.frame_id, sizeof(slot.frame_id), msg->header.frame_id);
     std::memcpy(slot.data, msg->data.data(), nbytes);
 
     std::atomic_thread_fence(std::memory_order_release);
     slot.seq.store(s + 2, std::memory_order_release);
+    if (stamp_ns > 0 && (encoding == wp3_shm::kEnc16UC1 || encoding == wp3_shm::kEnc32FC1)) {
+      last_depth_[cam_idx].store(rx_mono, std::memory_order_relaxed);
+    }
     ch.depth_rx_count.fetch_add(1, std::memory_order_relaxed);
     shm_->hdr.producer_heartbeat_mono_ns.store(rx_mono, std::memory_order_relaxed);
     shm_->hdr.global_frame_seq.fetch_add(1, std::memory_order_release);
@@ -280,6 +341,8 @@ class WP3CppIngestNode : public rclcpp::Node {
 
   void on_cinfo(int cam_idx, const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
     if (!shm_ || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
+    if (msg->width == 0 || msg->height == 0 || msg->header.frame_id.empty() ||
+        !(std::isfinite(msg->k[0]) && std::isfinite(msg->k[4]) && msg->k[0] > 0 && msg->k[4] > 0)) return;
     auto& ci = shm_->cams[cam_idx].cinfo;
     // Skip redundant writes if intrinsics & resolution already published identically
     if (ci.valid == 1u && ci.width == msg->width && ci.height == msg->height &&
@@ -297,6 +360,7 @@ class WP3CppIngestNode : public rclcpp::Node {
     ci.valid = 1u;
     std::atomic_thread_fence(std::memory_order_release);
     ci.seq.store(s + 2, std::memory_order_release);
+    has_info_[cam_idx].store(true, std::memory_order_relaxed);
   }
 
   void on_joint(const sensor_msgs::msg::JointState::ConstSharedPtr& msg) {
@@ -351,6 +415,14 @@ class WP3CppIngestNode : public rclcpp::Node {
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr gyro_sub_;
   rclcpp::TimerBase::SharedPtr hb_timer_;
+  rclcpp::TimerBase::SharedPtr health_timer_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr health_pub_;
+  std::array<bool, wp3_shm::kMaxCams> configured_{};
+  // Atomic default construction does not initialize the value under C++17.
+  std::array<std::atomic<int64_t>, wp3_shm::kMaxCams> last_rgb_{{0, 0, 0}};
+  std::array<std::atomic<int64_t>, wp3_shm::kMaxCams> last_depth_{{0, 0, 0}};
+  std::array<std::atomic<bool>, wp3_shm::kMaxCams> has_info_{{false, false, false}};
+  bool ready_logged_{false};
 };
 
 int main(int argc, char** argv) {

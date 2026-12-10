@@ -11,13 +11,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 
 add_executable(wp3_cpp_ingest_node src/wp3_cpp_ingest_node.cpp)
 target_include_directories(wp3_cpp_ingest_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-ament_target_dependencies(wp3_cpp_ingest_node rclcpp sensor_msgs)
+ament_target_dependencies(wp3_cpp_ingest_node rclcpp sensor_msgs std_msgs)
 target_link_libraries(wp3_cpp_ingest_node rt pthread)
 
 install(TARGETS wp3_cpp_ingest_node
