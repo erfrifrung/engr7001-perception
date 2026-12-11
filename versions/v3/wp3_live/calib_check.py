@@ -96,6 +96,12 @@ class TablePlaneCheck:
               min_depth_m: float = 0.15, max_depth_m: float = 2.0,
               ref_xyz_table: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> PlaneCheckResult:
         d = np.asarray(depth_raw)[:: self.stride, :: self.stride]
+        return self.check_strided(d, rays_f32, depth_scale_m, T_table_cam, min_depth_m, max_depth_m, ref_xyz_table)
+
+    def check_strided(self, d: np.ndarray, rays_f32: np.ndarray, depth_scale_m: float, T_table_cam: np.ndarray,
+                      min_depth_m: float = 0.15, max_depth_m: float = 2.0,
+                      ref_xyz_table: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> PlaneCheckResult:
+        """``check`` on a depth image already subsampled with ``[::stride, ::stride]`` (rays are full size)."""
         rays = rays_f32[:: self.stride, :: self.stride].reshape(-1, 3).astype(np.float64)
         z = d.reshape(-1).astype(np.float64)
         if np.issubdtype(d.dtype, np.integer):
@@ -143,28 +149,54 @@ class _RoleState:
 @dataclass
 class CalibrationMonitor:
     """Rate-limited table-plane checks with hysteresis. ``mismatch`` after ``bad_to_trip`` consecutive failures,
-    back to ``ok`` only after ``good_to_clear`` consecutive passes. ``unverified`` checks change nothing."""
+    back to ``ok`` only after ``good_to_clear`` consecutive passes. ``unverified`` checks change nothing.
+
+    ``schedule`` (Lever 2, 11 Dec 2026; the plane fit costs 4-5 ms per camera, and all three cameras used to come
+    due on the same tick, a 10-30 ms spike once a second on the lab PC):
+
+    * ``inline`` (default, V3.2 behaviour): every due camera is checked inside the tick.
+    * ``stagger``: at most ``max_checks_per_tick`` due cameras are checked per tick (call ``begin_tick()`` once per
+      tick); a deferred camera is checked on the next tick. Same check, same hysteresis, same 1 s period: only the
+      check moves by one or two ticks, so the spike becomes one 4-5 ms check.
+    * ``background``: the check runs on one worker thread (the RANSAC matrix work in NumPy/BLAS releases the GIL)
+      on a private copy of the subsampled depth; the result is applied on the first ``observe()`` after it
+      finishes, so a status change lands one tick later than inline. At most one check per camera in flight.
+    """
 
     period_s: float = 1.0
     bad_to_trip: int = 2
     good_to_clear: int = 3
     plane: TablePlaneCheck = field(default_factory=TablePlaneCheck)
+    schedule: str = "inline"
+    max_checks_per_tick: int = 1
     _roles: dict[str, _RoleState] = field(default_factory=dict)
+    _budget: int = 1 << 30
+    _generation: int = 0
+    _pending: dict[str, Any] = field(default_factory=dict)
+    _executor: Any = None
+
+    def __post_init__(self) -> None:
+        if self.schedule not in ("inline", "stagger", "background"):
+            raise ValueError(f"calibration check schedule must be inline|stagger|background, got {self.schedule!r}")
 
     def reset(self) -> None:
         self._roles.clear()
+        self._pending.clear()             # results computed against the old calibration are discarded
+        self._generation += 1
+
+    def close(self) -> None:
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None
+
+    def begin_tick(self) -> None:
+        """Start of a node tick: refill the stagger budget."""
+        self._budget = int(self.max_checks_per_tick) if self.schedule == "stagger" else (1 << 30)
 
     def status(self, role: str) -> str:
         return self._roles.get(role, _RoleState()).status
 
-    def observe(self, role: str, now_s: float, depth_raw, rays_f32, depth_scale_m: float, T_table_cam,
-                ref_xyz_table: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> str:
-        """Returns "ok", "suspect" (fused, reported), "mismatch" (do not fuse) or "unverified"."""
-        st = self._roles.setdefault(role, _RoleState())
-        if T_table_cam is None or (now_s - st.last_check_s) < self.period_s:
-            return st.status
-        st.last_check_s = now_s
-        res = self.plane.check(depth_raw, rays_f32, depth_scale_m, T_table_cam, ref_xyz_table=ref_xyz_table)
+    def _apply(self, st: _RoleState, res: PlaneCheckResult) -> None:
         st.last = res
         if res.status == "mismatch":
             st.bad_run, st.good_run = st.bad_run + 1, 0
@@ -174,6 +206,42 @@ class CalibrationMonitor:
             st.good_run, st.bad_run = st.good_run + 1, 0
             if st.status != "mismatch" or st.good_run >= self.good_to_clear:
                 st.status = res.status
+
+    def observe(self, role: str, now_s: float, depth_raw, rays_f32, depth_scale_m: float, T_table_cam,
+                ref_xyz_table: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> str:
+        """Returns "ok", "suspect" (fused, reported), "mismatch" (do not fuse) or "unverified"."""
+        st = self._roles.setdefault(role, _RoleState())
+        if self.schedule == "background":
+            pend = self._pending.get(role)
+            if pend is not None and pend[1].done():
+                del self._pending[role]
+                if pend[0] == self._generation:
+                    try:
+                        self._apply(st, pend[1].result())
+                    except Exception:     # a failed check changes nothing, like "unverified"
+                        pass
+        if T_table_cam is None or (now_s - st.last_check_s) < self.period_s:
+            return st.status
+        if self.schedule == "stagger":
+            if self._budget <= 0:
+                return st.status          # due, but another camera used this tick's check: try next tick
+            self._budget -= 1
+        if self.schedule == "background":
+            if role in self._pending:
+                return st.status
+            if self._executor is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wp3_calib_check")
+            st.last_check_s = now_s
+            d_s = np.array(np.asarray(depth_raw)[:: self.plane.stride, :: self.plane.stride], copy=True)
+            T = np.array(T_table_cam, dtype=np.float64, copy=True)
+            fut = self._executor.submit(self.plane.check_strided, d_s, rays_f32, depth_scale_m, T,
+                                        ref_xyz_table=ref_xyz_table)
+            self._pending[role] = (self._generation, fut)
+            return st.status
+        st.last_check_s = now_s
+        res = self.plane.check(depth_raw, rays_f32, depth_scale_m, T_table_cam, ref_xyz_table=ref_xyz_table)
+        self._apply(st, res)
         return st.status
 
     def diagnostics(self, role: str) -> dict[str, Any]:

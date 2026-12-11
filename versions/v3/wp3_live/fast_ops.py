@@ -35,6 +35,11 @@ def fast_median_1d(arr: np.ndarray) -> float:
     """Fast 1D median using O(n) np.partition without numpy._ureduce overhead."""
     a = np.asarray(arr, dtype=np.float32).ravel()
     n = a.size
+    if n > 3:
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        if _pk is not None:
+            return _pk.median_f32(a)
     if n == 0:
         return float("nan")
     if n == 1:
@@ -65,6 +70,11 @@ def fast_percentiles_2col(
     if n == 1:
         v = a[0].copy()
         return v, v.copy()
+    if a.ndim == 2 and a.shape[1] == 2:
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        if _pk is not None:
+            return _pk.percentiles_2col(a, float(q_lo), float(q_hi))
     idx_lo = (q_lo / 100.0) * (n - 1)
     idx_hi = (q_hi / 100.0) * (n - 1)
     lo_f = int(math.floor(idx_lo))

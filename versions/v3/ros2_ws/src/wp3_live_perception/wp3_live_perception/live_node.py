@@ -68,6 +68,8 @@ from wp3_live.gpu_object_detector import AsyncDetectorWorker, GPUObjectDetector 
 from wp3_live.io_worker import AsyncIOArtifactWriter  # noqa: E402
 from wp3_live.overlay import render_overlay  # noqa: E402
 from wp3_live.rocm_venv_bridge import select_gpu_backend  # noqa: E402
+from wp3_live.affinity import cpus_for, pin_current_process  # noqa: E402
+from wp3_live.shm_tick import ShmTickWorker, shm_tick_enabled  # noqa: E402
 
 configure_single_thread_libs()
 
@@ -152,6 +154,14 @@ class WP3LivePerceptionNode(Node):
         # V3.2: per-camera table-plane check against the calibration; a camera in "mismatch" is not fused.
         self.declare_parameter("calibration_check", True)
         self.declare_parameter("plane_max_offset_mm", 15.0)
+        # Lever 2 (11 Dec): inline (V3.2) | stagger (one camera's plane check per tick) | background (worker thread)
+        self.declare_parameter("calibration_check_mode", os.environ.get("WP3_CALIB_CHECK_MODE", "inline"))
+        # Lever 5 (11 Dec): run the perception epoch in a shared-memory worker process, overlapped with the tick
+        self.declare_parameter("shm_tick", shm_tick_enabled())
+        self.declare_parameter("shm_tick_inflight", int(os.environ.get("WP3_SHM_TICK_INFLIGHT", "1")))
+        # Lever 3 (11 Dec): CPU lists ("0,6,1,7"); "" = env WP3_CPU_POSE / WP3_CPU_TICK_WORKER, else unpinned
+        self.declare_parameter("cpu_affinity", "")
+        self.declare_parameter("tick_worker_cpu_affinity", "")
         # V3.2: optional tracker runtime switches ("" = keep JSON/dataclass default) & event-driven wakeup
         self.declare_parameter("tracker_merge_overlapping", "")
         self.declare_parameter("retire_on_observed_free", "")
@@ -227,7 +237,7 @@ class WP3LivePerceptionNode(Node):
             raise ValueError("plane_max_offset_mm must be positive and finite")
         self.calib_monitor = CalibrationMonitor(plane=TablePlaneCheck(
             max_offset_mm=plane_max_offset, warn_offset_mm=min(6.0, plane_max_offset),
-        ))
+        ), schedule=str(self.get_parameter("calibration_check_mode").value).strip().lower() or "inline")
         self.cfg = load_runtime_config(cfg_path, overrides=overrides)
         self.cfg.thresholds = replace(self.cfg.thresholds, max_cross_view_skew_s=cross_view_max_skew_s)
         self._calib_base = self.cfg.calib_epoch
@@ -353,6 +363,24 @@ class WP3LivePerceptionNode(Node):
         self._sensor_cb_group = ReentrantCallbackGroup()
         self._tick_cb_group = MutuallyExclusiveCallbackGroup()
         self._tick_lock = threading.Lock()
+        self._finish_lock = threading.Lock()          # tracker + publish; shared with the Lever 5 collector
+
+        # Lever 3: pin the node (and every thread it has started so far) before the heavy workers start
+        self._cpus = pin_current_process("pose", str(self.get_parameter("cpu_affinity").value).strip() or None,
+                                         logger=self.get_logger())
+        # Lever 5: shared-memory epoch worker (off by default)
+        self._shm_tick: ShmTickWorker | None = None
+        self._shm_pending: dict[int, dict[str, Any]] = {}
+        self._shm_stop_evt = threading.Event()
+        self._shm_collector: threading.Thread | None = None
+        if bool(self.get_parameter("shm_tick").value):
+            wcpus = cpus_for("tick_worker", str(self.get_parameter("tick_worker_cpu_affinity").value).strip() or None)
+            self._shm_tick = ShmTickWorker(self.cfg, max_inflight=int(self.get_parameter("shm_tick_inflight").value),
+                                           cpu_list=wcpus or None)
+            self._shm_collector = threading.Thread(target=self._shm_collect_loop, name="wp3_shm_collect", daemon=True)
+            self._shm_collector.start()
+            self.get_logger().info(f"[shm_tick] epoch worker on /dev/shm/{self._shm_tick.name} "
+                                   f"(inflight={self._shm_tick.max_inflight}, cpus={wcpus or 'any'})")
 
         self._use_cpp_ingest = bool(self.get_parameter("use_cpp_ingest").value)
         self._shm_client: ShmIngestClient | None = None
@@ -503,8 +531,11 @@ class WP3LivePerceptionNode(Node):
         (their poses were computed in the old geometry). Consumers see the new calibration_epoch string."""
         self._calib_rev += 1
         self.cfg.calib_epoch = f"{self._calib_base}#r{self._calib_rev}"
-        self.tracker.reset()
+        with self._finish_lock:
+            self.tracker.reset()
         self.calib_monitor.reset()
+        if getattr(self, "_shm_tick", None) is not None:
+            self._shm_tick.reset_temporal()
         self.get_logger().warning(
             f"calibration changed: {frame} moved {dt_mm:.1f} mm / {dr_deg:.2f} deg in /tf_static -> "
             f"calibration_epoch={self.cfg.calib_epoch}; all tracks dropped and re-detected"
@@ -879,7 +910,41 @@ class WP3LivePerceptionNode(Node):
         finally:
             self._tick_lock.release()
 
+    def _shm_collect_loop(self) -> None:
+        """Lever 5: finish each epoch as soon as the worker returns it (tracker, publish, overlay)."""
+        while not self._shm_stop_evt.is_set():
+            worker = self._shm_tick
+            if worker is None:
+                return
+            try:
+                with self._tick_lock:
+                    res = worker.poll(0.0)
+                if res is None:
+                    worker._conn.poll(0.02)   # sleep until a result is ready (or 20 ms)
+                    continue
+            except Exception as exc:
+                self.get_logger().error(f"[shm_tick] {exc}")
+                self._shm_stop_evt.wait(0.5)
+                continue
+            epoch_id, epoch, worker_ms = res
+            ctx = self._shm_pending.pop(epoch_id, None)
+            if ctx is None:
+                continue
+            if ctx["calib_epoch"] != self.cfg.calib_epoch:
+                continue                       # computed in the old geometry: never reaches the tracker
+            self._last_gpu_telemetry["shm_tick"] = {
+                "worker_ms": round(worker_ms, 2), "ipc_ms": round(worker.last_ipc_ms, 2),
+                "dropped": worker.dropped, "inflight": worker.inflight,
+            }
+            try:
+                with self._finish_lock:
+                    self._tick_finish(epoch, ctx)
+            except Exception as exc:
+                self.get_logger().error(f"[shm_tick] finish failed for epoch {epoch_id}: {exc!r}")
+
     def _tick_impl(self) -> None:
+        if self._shm_tick is not None and self._shm_tick.busy:
+            return                             # worker still on the previous frame; pick the newest frame next tick
         if self._use_cpp_ingest:
             self._drain_shm_aux()
         now_ns = self.get_clock().now().nanoseconds
@@ -952,6 +1017,7 @@ class WP3LivePerceptionNode(Node):
         calib_rejected: list[str] = []
         if self.calibration_check:
             views = {"wrist": wrist_vi, "side": side_vi, "third": third_vi}
+            self.calib_monitor.begin_tick()
             ref = (0.5 * (self.cfg.roi_xyz_min[0] + self.cfg.roi_xyz_max[0]),
                    0.5 * (self.cfg.roi_xyz_min[1] + self.cfg.roi_xyz_max[1]), 0.0)   # workspace centre on the table
             for role, vi in views.items():
@@ -965,6 +1031,17 @@ class WP3LivePerceptionNode(Node):
             wrist_vi = None if "wrist" in calib_rejected else wrist_vi
             side_vi = None if "side" in calib_rejected else side_vi
             third_vi = None if "third" in calib_rejected else third_vi
+        ctx = {
+            "wrist_vi": wrist_vi, "side_vi": side_vi, "third_vi": third_vi, "cam_health": cam_health,
+            "calib_rejected": calib_rejected, "ext_masks": ext_masks, "now_ns": now_ns, "now_s": now_s,
+            "epoch_id": self._epoch_id, "calib_epoch": self.cfg.calib_epoch,
+        }
+        if self._shm_tick is not None:
+            if self._shm_tick.submit(wrist=wrist_vi, side=side_vi, third=third_vi, policy=self.policy, dwell=dwell,
+                                     robot_links=robot_links, epoch_id=self._epoch_id, external_masks=ext_masks,
+                                     config=self.cfg):
+                self._shm_pending[self._epoch_id] = ctx
+            return
         epoch = run_perception_epoch(
             wrist=wrist_vi,
             side=side_vi,
@@ -977,6 +1054,16 @@ class WP3LivePerceptionNode(Node):
             temporal_cache=self.temporal_cache,
             third=third_vi,
         )
+        with self._finish_lock:
+            self._tick_finish(epoch, ctx)
+
+    def _tick_finish(self, epoch, ctx: dict[str, Any]) -> None:
+        """Tracker update + publishing for one epoch (inline, or from the Lever 5 collector thread)."""
+        wrist_vi, side_vi, third_vi = ctx["wrist_vi"], ctx["side_vi"], ctx["third_vi"]
+        cam_health, calib_rejected, ext_masks = ctx["cam_health"], ctx["calib_rejected"], ctx["ext_masks"]
+        now_ns, now_s, epoch_id = ctx["now_ns"], ctx["now_s"], ctx["epoch_id"]
+        if self._shm_tick is not None:
+            now_s = self.get_clock().now().nanoseconds * 1e-9   # tracker ages are judged at hand-over time
         if calib_rejected:
             epoch.evidence_log["calibration_rejected"] = list(calib_rejected)
             if epoch.status == "no_valid_stream":
@@ -984,7 +1071,7 @@ class WP3LivePerceptionNode(Node):
         if self._mask_worker is not None and wrist_vi is not None and epoch.ambiguous_clusters:
             bbox = tuple(epoch.evidence_log.get("bbox_2d", (0, 0, wrist_vi.cam.width, wrist_vi.cam.height)))
             if len(bbox) == 4 and (bbox[2] - bbox[0]) >= 16 and (bbox[3] - bbox[1]) >= 16:
-                self._mask_worker.submit(self._epoch_id, wrist_vi.stamp_ns, self.cfg.calib_epoch, "global", wrist_vi.rgb_img, bbox)
+                self._mask_worker.submit(epoch_id, wrist_vi.stamp_ns, self.cfg.calib_epoch, "global", wrist_vi.rgb_img, bbox)
 
         side_fresh_ok = side_vi is not None and side_vi.is_fresh and not side_vi.is_frozen and side_vi.T_table_cam is not None
         tracks = self.tracker.update(
@@ -1039,7 +1126,7 @@ class WP3LivePerceptionNode(Node):
         if stitched is not None:
             if self._detector_worker is not None:
                 self._detector_worker.submit(
-                    self._epoch_id, self.cfg.calib_epoch, stitched.pts_xyz, stitched.rgb_u8,
+                    epoch_id, self.cfg.calib_epoch, stitched.pts_xyz, stitched.rgb_u8,
                     {"wrist": wrist_vi, "tripod": side_vi, "third": third_vi}, tuple(tracks),
                 )
                 det_res = self._detector_worker.poll(self.cfg.calib_epoch)
@@ -1056,7 +1143,7 @@ class WP3LivePerceptionNode(Node):
                 gdets = []
             if self._boundary_worker is not None:
                 self._boundary_worker.submit(
-                    self._epoch_id, self.cfg.calib_epoch, stitched.pts_xyz,
+                    epoch_id, self.cfg.calib_epoch, stitched.pts_xyz,
                     tuple(tracks), gdets, tuple(epoch.ambiguous_clusters), ext_masks or [],
                 )
                 bnd_res = self._boundary_worker.poll(self.cfg.calib_epoch)
@@ -1072,14 +1159,14 @@ class WP3LivePerceptionNode(Node):
             epoch,
             tracks,
             self.cfg,
-            epoch_id=self._epoch_id,
+            epoch_id=epoch_id,
             publish_stamp_ns=publish_ns,
             code_hash=self.code_hash,
             camera_health=cam_health,
         )
         self.pub_scene.publish(String(data=json.dumps(payload)))
         self.pub_health.publish(String(data=json.dumps({
-            "epoch_id": self._epoch_id,
+            "epoch_id": epoch_id,
             "tick_start_ns": now_ns,
             "publish_stamp_ns": publish_ns,
             "calibration_epoch": self.cfg.calib_epoch,
@@ -1101,7 +1188,7 @@ class WP3LivePerceptionNode(Node):
         self._publish_markers(header, tracks, epoch)
 
         if self.pub_overlay_flag:
-            need_save = self._io_writer is not None and self.save_dir is not None and (self._epoch_id % 15 == 1 or self._epoch_id <= 3)
+            need_save = self._io_writer is not None and self.save_dir is not None and (epoch_id % 15 == 1 or epoch_id <= 3)
             need_pub = self.pub_overlay.get_subscription_count() > 0
             ov_args = (
                 wrist_vi.rgb_img if wrist_vi else None,
@@ -1111,7 +1198,7 @@ class WP3LivePerceptionNode(Node):
                 self.cfg.block,
             )
             ov_third = third_vi.rgb_img if third_vi else None
-            ov_path = self.save_dir / "overlays" / f"overlay_{self._epoch_id:05d}.png" if need_save else None
+            ov_path = self.save_dir / "overlays" / f"overlay_{epoch_id:05d}.png" if need_save else None
             if need_pub:
                 bgr = render_overlay(*ov_args, third_rgb=ov_third)
                 self.pub_overlay.publish(self.bridge.cv2_to_imgmsg(bgr, encoding="bgr8", header=header))
@@ -1124,14 +1211,14 @@ class WP3LivePerceptionNode(Node):
         if self._io_writer is not None:
             self._io_writer.write_jsonl(json.dumps(payload))
 
-        if self._epoch_id >= 5:
+        if epoch_id >= 5:
             if not self._gc_frozen:
                 gc.collect()
                 gc.freeze()
                 gc.disable()
                 self._gc_frozen = True
                 self._gc_we_disabled = True
-            elif self._epoch_id % 15 == 0:
+            elif epoch_id % 15 == 0:
                 gc.collect(0)
         self._last_tick_end_ns = self.get_clock().now().nanoseconds
 
@@ -1232,10 +1319,19 @@ class WP3LivePerceptionNode(Node):
         if getattr(self, "_io_writer", None) is not None:
             self._io_writer.stop()
             self._io_writer = None
+        if getattr(self, "calib_monitor", None) is not None:
+            self.calib_monitor.close()
+        if getattr(self, "_shm_tick", None) is not None:
+            self._shm_stop_evt.set()
+            if self._shm_collector is not None:
+                self._shm_collector.join(timeout=1.0)
+            self._shm_tick.close()            # stops the worker and unlinks /dev/shm/wp3_tick_*
+            self._shm_tick = None
         return super().destroy_node()
 
 
 def main(args=None) -> None:
+    pin_current_process("pose")          # Lever 3 (WP3_CPU_POSE), before rclpy/DDS start their threads
     rclpy.init(args=args)
     node = WP3LivePerceptionNode()
     executor = MultiThreadedExecutor(num_threads=4)   # sensors, perception tick, stitch timer (+1 spare)

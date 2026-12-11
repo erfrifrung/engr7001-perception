@@ -41,6 +41,7 @@ from wp3_live.gpu_env_stitcher import MultiViewEnvironmentStitcher, encode_wp3c_
 from wp3_live.layered_cloud import LayeredCloud, depth_frame_matches, select_cloud_pairs
 from wp3_live.rocm_venv_bridge import select_gpu_backend
 from wp3_live.shm_ingest_client import ShmIngestClient
+from wp3_live.affinity import pin_current_process
 
 configure_single_thread_libs()
 
@@ -392,6 +393,11 @@ class LayeredCloudNode(Node):
 
 
 def main(args=None) -> None:
+    # Lever 3: pin the cloud process before rclpy/DDS start their threads (WP3_CPU_CLOUD="2-4,8-10").
+    # The C++ stitcher then uses one worker per pinned CPU unless WP3_CLOUD_THREADS says otherwise.
+    cpus = pin_current_process('cloud')
+    if cpus and 'WP3_CLOUD_THREADS' not in os.environ:
+        os.environ['WP3_CLOUD_THREADS'] = str(len(cpus))
     rclpy.init(args=args)
     executor = MultiThreadedExecutor(num_threads=2)
     node = None
