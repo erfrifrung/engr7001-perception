@@ -426,6 +426,9 @@ py::array_t<uint8_t> rgb_roi_to_gray_cpp(
 
 }  // namespace
 
+void register_policy_kernels(py::module_& m);   // wp3_policy_kernels.cpp (Lever 1, 11 Dec)
+void register_cloud_kernels(py::module_& m);    // wp3_cloud_kernels.cpp (Lever 4, 11 Dec)
+
 PYBIND11_MODULE(_wp3_cpp_core, m) {
   m.doc() = "WP3 Tier-C native C++17 perception hot kernels (exact Python parity)";
   m.def("deproject_roi_points_cpp", &deproject_roi_points_cpp,
@@ -438,5 +441,7 @@ PYBIND11_MODULE(_wp3_cpp_core, m) {
         "Single-pass grouping of heightmap points into connected component buckets");
   m.def("rgb_roi_to_gray_cpp", &rgb_roi_to_gray_cpp,
         "Fast strided ROI RGB->Gray conversion for dwell gate");
-  m.attr("ABI_VERSION") = 1;
+  register_policy_kernels(m);
+  register_cloud_kernels(m);
+  m.attr("ABI_VERSION") = 2;
 }

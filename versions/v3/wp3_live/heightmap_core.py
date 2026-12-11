@@ -77,7 +77,10 @@ def build_heightmap_fast(
     from .cpp_bridge import get_cpp_core
     _cpp = get_cpp_core()
     if _cpp is not None:
-        h_out, h_filled, c_rgb, c_val, cnts, flat_out, pts_out, rgb_out = _cpp.build_heightmap_cpp(
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        h_out, h_filled, c_rgb, c_val, cnts, flat_out, pts_out, rgb_out = (
+            _pk.build_heightmap_v2 if _pk is not None else _cpp.build_heightmap_cpp)(
             np.asarray(pts_tbl, dtype=np.float32),
             np.asarray(rgb_pts, dtype=np.uint8) if rgb_pts is not None else None,
             float(grid.x0), float(grid.y0), float(grid.cell_m),

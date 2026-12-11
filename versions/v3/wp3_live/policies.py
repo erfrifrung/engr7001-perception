@@ -48,6 +48,8 @@ from .side_verifier import (
     detect_side_facade_slots,
     score_partition_multiview,
 )
+from .cpp_policy import policy_kernels
+from .proposals import min_area_rect_cached
 from .temporal_cache import EpochTemporalCache, WarmStartEntry
 from .tiling import ViewDepth
 from .v3_regions import robot_unknown_cells, run_v3_regions
@@ -503,7 +505,7 @@ def _occlusion_truncated_hypotheses(
         ring = cv2.dilate(cells, kern).astype(bool) & ~cells.astype(bool)
         return int(np.count_nonzero(ring & occluder))
 
-    rect = cv2.minAreaRect(xy)
+    rect = min_area_rect_cached(xy)
     box = cv2.boxPoints(rect)
     out: list[tuple[PartitionHypothesis, np.ndarray]] = []
     for v in (box[1] - box[0], box[2] - box[1]):
@@ -561,6 +563,12 @@ def _depth_to_float32_roi(
 ) -> np.ndarray:
     if np.issubdtype(depth_raw.dtype, np.floating):
         return depth_raw.astype(np.float32, copy=False)
+    _pk = policy_kernels()
+    if _pk is not None and depth_raw.dtype == np.uint16 and depth_raw.ndim == 2:
+        H, W = depth_raw.shape
+        u0, v0, u1, v1 = bbox if bbox is not None else (0, 0, W, H)
+        if min(u0, v0, u1, v1) >= 0:      # negative bounds keep numpy's wrap-around semantics below
+            return _pk.depth_to_f32_roi(depth_raw, float(cam.depth_scale_m), int(u0), int(v0), int(u1), int(v1))
     if bbox is None:
         return depth_raw.astype(np.float32) * np.float32(cam.depth_scale_m)
     H, W = depth_raw.shape[:2]

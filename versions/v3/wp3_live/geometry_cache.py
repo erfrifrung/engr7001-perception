@@ -624,7 +624,9 @@ def deproject_roi_points_fast(
         T = np.asarray(T_table_cam, dtype=np.float64).reshape(4, 4)
         R_f32 = np.ascontiguousarray(T[:3, :3], dtype=np.float32)
         t_f32 = np.ascontiguousarray(T[:3, 3], dtype=np.float32)
-        pts_tbl, rgb_out = _cpp.deproject_roi_points_cpp(
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        pts_tbl, rgb_out = (_pk.deproject_roi_points_v2 if _pk is not None else _cpp.deproject_roi_points_cpp)(
             depth_raw,
             rgb_img,
             cam.rays_f32,

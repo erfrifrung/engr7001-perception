@@ -9,6 +9,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from .cpp_policy import blas_dot3_codes, cloud_kernels, cloud_threads
 from .arm_fk_mask import (
     compute_arm_capsules,
     filter_points_outside_capsules_np,
@@ -96,6 +97,11 @@ def encode_wp3c_binary(env: StitchedEnvironment, *, seq: int = 0, stamp_ns: int 
     if n == 0:
         return _pack_header(mode_id, flags, 0, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 0, **hdr_args)
 
+    ck = cloud_kernels() if keep is None and mode_id == 0 else None
+    if ck is not None:
+        bmin, bmax, rec_u8 = ck.encode_wp3c_records(pts, np.asarray(env.rgb_u8, np.uint8), np.asarray(env.normals, np.float32),
+                                                    np.asarray(env.conf_f32, np.float32), cloud_threads())
+        return _pack_header(mode_id, flags, n, bmin, bmax, n_tris, **hdr_args) + rec_u8.tobytes()
     bmin = pts.min(axis=0)
     bmax = np.maximum(pts.max(axis=0), bmin + 1e-3)
     span = bmax - bmin
@@ -601,6 +607,12 @@ class MultiViewEnvironmentStitcher:
         all_pts, all_rgb, all_nrm, all_conf = [], [], [], []
         per_view: dict[str, int] = {}
         on_gpu = self._torch is not None and self._device is not None and self._device.type == 'cuda'
+        ck = None if on_gpu else cloud_kernels()
+        if ck is not None:
+            return self._stitch_cpp(ck, views, t0, q6=q6, drive_joint=drive_joint, T_frame_world=T_frame_world,
+                                    frame_id=frame_id, mode=mode, include_background=include_background,
+                                    split_normals=split_normals, workspace_point_limit=workspace_point_limit,
+                                    background_point_limit=background_point_limit)
 
         for role, v in views.items():
             if v is None:
@@ -709,6 +721,51 @@ class MultiViewEnvironmentStitcher:
                 layers = tuple(np.concatenate((live, static)) for live, static in zip(layers, background))
             pts_f, rgb_f, nrm_f, cnf_f = layers
 
+        return self._finish(pts_f, rgb_f, nrm_f, cnf_f, n_roi_pts, t0, frame_id=frame_id, mode=mode,
+                            per_view=per_view, masked_count=masked_count)
+
+    def _stitch_cpp(self, ck, views, t0, *, q6, drive_joint, T_frame_world, frame_id, mode, include_background,
+                    split_normals, workspace_point_limit, background_point_limit) -> StitchedEnvironment:
+        """Lever 4: the CPU path above in one multi-core C++ call (cpp/wp3_cloud_kernels.cpp)."""
+        per_view: dict[str, int] = {}
+        items = []
+        for role, v in views.items():
+            if v is None:
+                continue
+            if isinstance(v, Mapping):
+                d = {'depth_raw': v['depth_raw'], 'rgb_img': v['rgb_img'], 'rays_f32': v['rays_f32'],
+                     'depth_scale_m': float(v.get('depth_scale_m', 0.001)), 'T_table_cam': v.get('T_table_cam')}
+            else:
+                d = {'depth_raw': v.depth_raw, 'rgb_img': v.rgb_img, 'rays_f32': v.cam.rays_f32,
+                     'depth_scale_m': float(v.cam.depth_scale_m), 'T_table_cam': v.T_table_cam}
+            if d['T_table_cam'] is None or d['depth_raw'] is None or d['rgb_img'] is None:
+                per_view[role] = 0
+                continue
+            items.append((role, d))
+        caps = []
+        for a, b, r in compute_arm_capsules(q6, T_target_world=T_frame_world, drive_joint=drive_joint):
+            a32, b32 = np.asarray(a, np.float32), np.asarray(b, np.float32)
+            ab = b32 - a32
+            caps.append((a32.tolist(), b32.tolist(), float(np.dot(ab, ab)), float(r)))
+        if not items:
+            return self._finish(np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), np.zeros((0, 3), np.float32),
+                                np.zeros((0,), np.float32), 0, t0, frame_id=frame_id, mode=mode, per_view=per_view,
+                                masked_count=0)
+        tup = lambda a: (float(a[0]), float(a[1]), float(a[2]))  # noqa: E731
+        pts_f, rgb_f, nrm_f, cnf_f, n_roi_pts, pv, masked, self.last_cpp_timing = ck.stitch_cloud(
+            items, caps, tup(self.bounds_min), tup(self.bounds_max), tup(self.roi_min), tup(self.roi_max),
+            int(self.stride), float(self.voxel_roi_m), float(self.voxel_env_m), bool(include_background),
+            bool(split_normals), -1 if workspace_point_limit is None else int(workspace_point_limit),
+            -1 if background_point_limit is None else int(background_point_limit), cloud_threads(),
+            *blas_dot3_codes(),
+        )
+        per_view.update(pv)
+        if not any(pv.values()):
+            masked = 0     # NumPy path: no extracted view -> early return with masked_robot_points=0
+        return self._finish(pts_f, rgb_f, nrm_f, cnf_f, int(n_roi_pts), t0, frame_id=frame_id, mode=mode,
+                            per_view=per_view, masked_count=int(masked))
+
+    def _finish(self, pts_f, rgb_f, nrm_f, cnf_f, n_roi_pts, t0, *, frame_id, mode, per_view, masked_count):
         if len(pts_f) > self.max_points:
             # 4 Dec 2026 (twin lab): the point budget goes to the workspace first (fine ROI voxels kept whole), the
             # coarse environment fills what is left; before, both were thinned evenly, blurring the workspace.
