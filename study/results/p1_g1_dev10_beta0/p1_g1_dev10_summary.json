@@ -1,0 +1,251 @@
+{
+  "schema": "ukrmw2027_p1_moveit_counterfactual_v1",
+  "label": "[SYNTHETIC \u00b7 sensor-validated]",
+  "planner": "Stock MoveIt 2 OMPL RRTConnectkConfigDefault + GetCartesianPath (2.0 mm step) + C++ FCL GetStateValidity",
+  "ros_domain_id": 89,
+  "seed_split": "g1_dev10",
+  "seed_set_sha256": "727d11a5b8eb4d79634304967decc3fd81036ea7270a466400f01aa0e8ce66d8",
+  "n_towers": 10,
+  "n_total_plans": 200,
+  "elapsed_s": 748.69,
+  "twin_grasp_tolerances_m": {
+    "MAX_GRIP_WIDTH": 0.085,
+    "XY_MARGIN": 0.012,
+    "Z_ABOVE_TOP": 0.006,
+    "Z_BELOW_BOTTOM": 0.015
+  },
+  "conditions": {
+    "C0_oracle": {
+      "n_trials": 40,
+      "success_count": 36,
+      "success_rate": 0.9,
+      "success_wilson_95ci": [
+        0.76948,
+        0.96042
+      ],
+      "collision_count": 0,
+      "collision_rate": 0.0,
+      "collision_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "refusal_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "grasp_fail_count": 0,
+      "grasp_fail_rate": 0.0,
+      "grasp_fail_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "unsafe_attempt_count_col_plus_gfail": 0,
+      "unsafe_attempt_rate": 0.0,
+      "unsafe_attempt_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "planning_fail_count": 4,
+      "planning_fail_rate": 0.1,
+      "median_path_overhead_vs_c0": 1.0,
+      "task4_temporal_n": 10,
+      "task4_temporal_collision_count": 0,
+      "task4_temporal_collision_rate": 0.0
+    },
+    "C1_wp3_fail_closed": {
+      "n_trials": 40,
+      "success_count": 9,
+      "success_rate": 0.225,
+      "success_wilson_95ci": [
+        0.12316,
+        0.37503
+      ],
+      "collision_count": 0,
+      "collision_rate": 0.0,
+      "collision_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "refusal_count": 30,
+      "refusal_rate": 0.75,
+      "refusal_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "grasp_fail_count": 0,
+      "grasp_fail_rate": 0.0,
+      "grasp_fail_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "unsafe_attempt_count_col_plus_gfail": 0,
+      "unsafe_attempt_rate": 0.0,
+      "unsafe_attempt_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "planning_fail_count": 1,
+      "planning_fail_rate": 0.025,
+      "median_path_overhead_vs_c0": 1.5675,
+      "task4_temporal_n": 10,
+      "task4_temporal_collision_count": 0,
+      "task4_temporal_collision_rate": 0.0
+    },
+    "C2_wp3_gating_off": {
+      "n_trials": 40,
+      "success_count": 10,
+      "success_rate": 0.25,
+      "success_wilson_95ci": [
+        0.14187,
+        0.40194
+      ],
+      "collision_count": 0,
+      "collision_rate": 0.0,
+      "collision_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "refusal_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "grasp_fail_count": 30,
+      "grasp_fail_rate": 0.75,
+      "grasp_fail_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "unsafe_attempt_count_col_plus_gfail": 30,
+      "unsafe_attempt_rate": 0.75,
+      "unsafe_attempt_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "planning_fail_count": 0,
+      "planning_fail_rate": 0.0,
+      "median_path_overhead_vs_c0": 0.9992,
+      "task4_temporal_n": 10,
+      "task4_temporal_collision_count": 0,
+      "task4_temporal_collision_rate": 0.0
+    },
+    "C3_v31_3s_retire": {
+      "n_trials": 40,
+      "success_count": 9,
+      "success_rate": 0.225,
+      "success_wilson_95ci": [
+        0.12316,
+        0.37503
+      ],
+      "collision_count": 0,
+      "collision_rate": 0.0,
+      "collision_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "refusal_count": 30,
+      "refusal_rate": 0.75,
+      "refusal_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "grasp_fail_count": 0,
+      "grasp_fail_rate": 0.0,
+      "grasp_fail_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "unsafe_attempt_count_col_plus_gfail": 0,
+      "unsafe_attempt_rate": 0.0,
+      "unsafe_attempt_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "planning_fail_count": 1,
+      "planning_fail_rate": 0.025,
+      "median_path_overhead_vs_c0": 1.409,
+      "task4_temporal_n": 10,
+      "task4_temporal_collision_count": 0,
+      "task4_temporal_collision_rate": 0.0
+    },
+    "C4_blind_table_only": {
+      "n_trials": 40,
+      "success_count": 10,
+      "success_rate": 0.25,
+      "success_wilson_95ci": [
+        0.14187,
+        0.40194
+      ],
+      "collision_count": 0,
+      "collision_rate": 0.0,
+      "collision_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "refusal_wilson_95ci": [
+        0.0,
+        0.08762
+      ],
+      "grasp_fail_count": 30,
+      "grasp_fail_rate": 0.75,
+      "grasp_fail_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "unsafe_attempt_count_col_plus_gfail": 30,
+      "unsafe_attempt_rate": 0.75,
+      "unsafe_attempt_wilson_95ci": [
+        0.59806,
+        0.85813
+      ],
+      "planning_fail_count": 0,
+      "planning_fail_rate": 0.0,
+      "median_path_overhead_vs_c0": 1.002,
+      "task4_temporal_n": 10,
+      "task4_temporal_collision_count": 0,
+      "task4_temporal_collision_rate": 0.0
+    }
+  },
+  "mcnemar_paired_tests": {
+    "collision_C1_vs_C2": {
+      "n_pairs": 40,
+      "a_only_b10": 0,
+      "b_only_c01": 0,
+      "discordant_total": 0,
+      "exact_two_sided_p": 1.0
+    },
+    "unsafe_col_or_graspfail_C1_vs_C2": {
+      "n_pairs": 40,
+      "a_only_b10": 0,
+      "b_only_c01": 30,
+      "discordant_total": 30,
+      "exact_two_sided_p": 0.0
+    },
+    "collision_C1_vs_C3_all_tasks": {
+      "n_pairs": 40,
+      "a_only_b10": 0,
+      "b_only_c01": 0,
+      "discordant_total": 0,
+      "exact_two_sided_p": 1.0
+    },
+    "collision_C1_vs_C3_task4_temporal": {
+      "n_pairs": 10,
+      "a_only_b10": 0,
+      "b_only_c01": 0,
+      "discordant_total": 0,
+      "exact_two_sided_p": 1.0
+    },
+    "collision_C1_vs_C4_blind": {
+      "n_pairs": 40,
+      "a_only_b10": 0,
+      "b_only_c01": 0,
+      "discordant_total": 0,
+      "exact_two_sided_p": 1.0
+    }
+  }
+}

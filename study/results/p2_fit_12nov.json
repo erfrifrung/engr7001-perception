@@ -1,0 +1,155 @@
+{
+  "schema": "ukrmw2027_p2_fit_12nov_v1",
+  "label": "[REAL]",
+  "bag_stats": {
+    "bag_path": "/home/cex/bags/three_cam_demo_bag/three_cam_demo_bag_0.db3",
+    "cameras": {
+      "wrist": {
+        "intrinsics": {
+          "role": "wrist",
+          "width": 424,
+          "height": 240,
+          "fx_proj": 303.93829345703125,
+          "fy_proj": 303.34722900390625,
+          "cx_proj": 216.2253875732422,
+          "cy_proj": 122.61698913574219,
+          "fx_ir": 221.77524797666186,
+          "ir_focal_source": "scaled_from_recorded_aligned_camera_info",
+          "frame_id": "wrist_color_optical_frame"
+        },
+        "predicted_min_z_m": 0.088,
+        "observed_min_valid_z_m": 0.373,
+        "total_frames_in_bag": 142,
+        "stationary_frames_used": 25,
+        "theta_inc_table_deg": 1.31,
+        "z_roi_median_m": 0.4784,
+        "sigma_z_median_mm": 0.7916,
+        "z_bins": [
+          {
+            "z_med_m": 0.4774,
+            "sigma_z_med_mm": 0.6532,
+            "n_px": 6343
+          },
+          {
+            "z_med_m": 0.4784,
+            "sigma_z_med_mm": 0.8,
+            "n_px": 7603
+          },
+          {
+            "z_med_m": 0.4794,
+            "sigma_z_med_mm": 0.9574,
+            "n_px": 6332
+          }
+        ],
+        "invalid_roi_frac": 0.0058,
+        "invalid_near_edge_frac": 0.2677,
+        "observed_shadow_width_px": 1.0,
+        "observed_shadow_width_mm": 1.57,
+        "predicted_shadow_width_px_38mm_cube": 2.52,
+        "predicted_shadow_width_mm_38mm_cube": 3.97
+      },
+      "tripod": {
+        "intrinsics": {
+          "role": "tripod",
+          "width": 424,
+          "height": 240,
+          "fx_proj": 304.0646057128906,
+          "fy_proj": 304.0751953125,
+          "cx_proj": 215.03306579589844,
+          "cy_proj": 125.105712890625,
+          "fx_ir": 221.86741448699883,
+          "ir_focal_source": "scaled_from_recorded_aligned_camera_info",
+          "frame_id": "tripod_color_optical_frame"
+        },
+        "predicted_min_z_m": 0.088,
+        "observed_min_valid_z_m": 0.498,
+        "total_frames_in_bag": 129,
+        "stationary_frames_used": 20,
+        "theta_inc_table_deg": 34.41,
+        "z_roi_median_m": 0.9816,
+        "sigma_z_median_mm": 3.3309,
+        "z_bins": [
+          {
+            "z_med_m": 0.9294,
+            "sigma_z_med_mm": 2.4554,
+            "n_px": 5712
+          },
+          {
+            "z_med_m": 0.9816,
+            "sigma_z_med_mm": 3.2671,
+            "n_px": 6855
+          },
+          {
+            "z_med_m": 1.0579,
+            "sigma_z_med_mm": 4.4042,
+            "n_px": 5715
+          }
+        ],
+        "invalid_roi_frac": 0.0362,
+        "invalid_near_edge_frac": 0.0841,
+        "observed_shadow_width_px": 8.0,
+        "observed_shadow_width_mm": 25.83,
+        "predicted_shadow_width_px_38mm_cube": 0.6,
+        "predicted_shadow_width_mm_38mm_cube": 1.94
+      },
+      "third": {
+        "intrinsics": {
+          "role": "third",
+          "width": 640,
+          "height": 480,
+          "fx_proj": 606.2630615234375,
+          "fy_proj": 606.13720703125,
+          "cx_proj": 308.11663818359375,
+          "cy_proj": 243.67466735839844,
+          "fx_ir": 442.3731517314016,
+          "ir_focal_source": "scaled_from_recorded_aligned_camera_info",
+          "frame_id": "third_color_optical_frame"
+        },
+        "predicted_min_z_m": 0.1755,
+        "observed_min_valid_z_m": 0.659,
+        "total_frames_in_bag": 355,
+        "stationary_frames_used": 20,
+        "theta_inc_table_deg": 38.94,
+        "z_roi_median_m": 0.9796,
+        "sigma_z_median_mm": 2.5849,
+        "z_bins": [
+          {
+            "z_med_m": 0.8667,
+            "sigma_z_med_mm": 2.0365,
+            "n_px": 16250
+          },
+          {
+            "z_med_m": 0.9796,
+            "sigma_z_med_mm": 2.3725,
+            "n_px": 19496
+          },
+          {
+            "z_med_m": 1.1084,
+            "sigma_z_med_mm": 3.6143,
+            "n_px": 16242
+          }
+        ],
+        "invalid_roi_frac": 0.06,
+        "invalid_near_edge_frac": 0.0884,
+        "observed_shadow_width_px": 2.0,
+        "observed_shadow_width_mm": 3.23,
+        "predicted_shadow_width_px_38mm_cube": 1.2,
+        "predicted_shadow_width_mm_38mm_cube": 1.94
+      }
+    }
+  },
+  "fitted_parameters": {
+    "fit_bag": "/home/cex/bags/three_cam_demo_bag/three_cam_demo_bag_0.db3",
+    "f_ref_ir_px": 221.7752,
+    "sigma_sub_const_px": 0.04356,
+    "sigma_sub_ref_px": 0.03681,
+    "sigma_sub_res_exponent_gamma": 0.6923,
+    "p_drop_base": 0.0049,
+    "p_drop_angle_coeff": 0.2914,
+    "stereo_window_half_px_at_720p": 4,
+    "p_edge_invalid_base": 0.0884,
+    "p_flying_pixel": 0.08,
+    "beta_oblique_optical": 0.00177,
+    "notes": "Fitted strictly on 12 Nov 2026 3-cam bag (424x240 wrist/tripod + 640x480 third). Model B captures D435 active-IR fixed angular dot-density scaling across resolutions without seeing 2 Dec 720p."
+  }
+}

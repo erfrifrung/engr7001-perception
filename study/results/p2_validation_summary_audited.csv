@@ -1,0 +1,19 @@
+heldout_bag,camera,metric,observed,predicted,gap,unit,pass_criterion,audit_label
+2026-12-02_raw_3cam_720p,wrist,sigma_Z_projector_scaled,0.8127,0.6111,-24.8%,mm,PASS,REAL: model biased low (all 3 cameras under-predict); criterion self-declared
+2026-12-02_raw_3cam_720p,wrist,sigma_Z_textbook_const_px,0.8127,0.4148,-49.0%,mm,GAP_FLAGGED,REAL: textbook model under-predicts ~50%
+2026-12-02_raw_3cam_720p,wrist,invalid_roi_fraction,0.053,0.0269,-2.61 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,wrist,invalid_near_edge_fraction,0.341,0.2284,-11.26 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,wrist,stereo_shadow_width_38mm,4.71,3.98,-15.5%,mm,PASS,REAL: gap reported
+2026-12-02_raw_3cam_720p,wrist,min_z_hardware_cutoff,259.0,264.0,+5.0 mm,mm,PASS,"NOT TESTED: observed value is nearest scene depth, not a cutoff; fx_ir estimated"
+2026-12-02_raw_3cam_720p,tripod,sigma_Z_projector_scaled,1.191,0.9681,-18.7%,mm,PASS,REAL: model biased low (all 3 cameras under-predict); criterion self-declared
+2026-12-02_raw_3cam_720p,tripod,sigma_Z_textbook_const_px,1.191,0.5869,-50.7%,mm,GAP_FLAGGED,REAL: textbook model under-predicts ~50%
+2026-12-02_raw_3cam_720p,tripod,invalid_roi_fraction,0.0687,0.0545,-1.42 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,tripod,invalid_near_edge_fraction,0.1893,0.2285,+3.92 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,tripod,stereo_shadow_width_38mm,11.3,3.04,-73.1%,mm,GAP_FLAGGED,REAL: gap reported
+2026-12-02_raw_3cam_720p,tripod,min_z_hardware_cutoff,260.0,264.1,+4.1 mm,mm,PASS,"NOT TESTED: observed value is nearest scene depth, not a cutoff; fx_ir estimated"
+2026-12-02_raw_3cam_720p,third,sigma_Z_projector_scaled,1.7442,1.3378,-23.3%,mm,PASS,REAL: model biased low (all 3 cameras under-predict); criterion self-declared
+2026-12-02_raw_3cam_720p,third,sigma_Z_textbook_const_px,1.7442,0.7793,-55.3%,mm,GAP_FLAGGED,REAL: textbook model under-predicts ~50%
+2026-12-02_raw_3cam_720p,third,invalid_roi_fraction,0.0606,0.0995,+3.89 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,third,invalid_near_edge_fraction,0.1005,0.2278,+12.73 pp,frac,PASS,REAL: gap reported; criterion loose and self-declared
+2026-12-02_raw_3cam_720p,third,stereo_shadow_width_38mm,5.72,2.56,-55.2%,mm,GAP_FLAGGED,REAL: gap reported
+2026-12-02_raw_3cam_720p,third,min_z_hardware_cutoff,355.0,263.3,-91.7 mm,mm,GAP_FLAGGED,"NOT TESTED: observed value is nearest scene depth, not a cutoff; fx_ir estimated"

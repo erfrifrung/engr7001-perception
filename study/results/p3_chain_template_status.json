@@ -1,0 +1,16 @@
+{
+  "schema": "ukrmw2027_p3_build_sheet_template_v1",
+  "frozen": false,
+  "status": "AWAITING_WED_9DEC_AMAZON_JENGA_CALIPER_CSV",
+  "git_commit": "6a9f57f8c1d3e7f385016ea761388f9021059327",
+  "n_bursts": 42,
+  "n_primary_chain_steps": 30,
+  "n_anchor_envelope_bursts": 12,
+  "n_qr_verified_opencv": 42,
+  "min_com_safety_margin_mm_across_all_steps": 7.48,
+  "preview_nominal_summary": {
+    "wrist_minz_clipped_bursts": 16,
+    "wp3_ok_bursts": 40
+  },
+  "freeze_command_after_wed_lab": "python3 study/build_sheet_chain.py --caliper-csv /path/to/filled_blocks_caliper.csv --freeze"
+}
