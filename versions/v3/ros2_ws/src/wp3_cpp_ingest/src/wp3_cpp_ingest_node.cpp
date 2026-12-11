@@ -5,6 +5,7 @@
 #include "wp3_cpp_ingest/wp3_ingest_shm.hpp"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -128,7 +129,7 @@ class WP3CppIngestNode : public rclcpp::Node {
     hb_timer_ = this->create_wall_timer(
         std::chrono::milliseconds(100),
         [this]() {
-          if (shm_) {
+          if (owns_segment()) {
             shm_->hdr.producer_heartbeat_mono_ns.store(monotonic_ns(), std::memory_order_release);
           }
         },
@@ -151,7 +152,11 @@ class WP3CppIngestNode : public rclcpp::Node {
 
   ~WP3CppIngestNode() override {
     if (shm_) {
-      shm_->hdr.ready.store(2u, std::memory_order_release);
+      // 11 Dec: only mark the segment shut down if it is still ours. A second ingest started on the same
+      // segment (relaunch while the old process was still exiting) re-initialises it with a new generation;
+      // the old process must not flip ready=2 under the new one, which made the live node see
+      // "shm_producer_offline" although the new ingest was running.
+      if (owns_segment()) shm_->hdr.ready.store(2u, std::memory_order_release);
       g_shm_ptr.store(nullptr, std::memory_order_release);
       munmap(shm_, sizeof(wp3_shm::ShmLayout));
       shm_ = nullptr;
@@ -174,6 +179,7 @@ class WP3CppIngestNode : public rclcpp::Node {
     std::ostringstream roles_json;
     std::string missing;
     int count = 0;
+    const bool owned = owns_segment();
     for (size_t index = 0; index < configured_.size(); ++index) {
       if (index > 0) roles_json << ',';
       const bool rgb = fresh(last_rgb_[index]);
@@ -188,22 +194,41 @@ class WP3CppIngestNode : public rclcpp::Node {
         if (!depth) missing += "/depth";
         if (!info) missing += "/camera_info";
       }
+      const auto age_ms = [now](const auto& value) -> long long {
+        const int64_t received = value.load(std::memory_order_relaxed);
+        return received > 0 ? static_cast<long long>((now - received) / 1'000'000LL) : -1LL;
+      };
+      const auto& ch = shm_->cams[index];
       roles_json << '"' << roles[index] << "\":{\"configured\":" << std::boolalpha << configured
                  << ",\"rgb_recent\":" << rgb << ",\"depth_recent\":" << depth
-                 << ",\"camera_info\":" << info << '}';
+                 << ",\"camera_info\":" << info
+                 << ",\"rgb_age_ms\":" << age_ms(last_rgb_[index])
+                 << ",\"depth_age_ms\":" << age_ms(last_depth_[index])
+                 << ",\"rgb_rx\":" << ch.rgb_rx_count.load(std::memory_order_relaxed)
+                 << ",\"depth_rx\":" << ch.depth_rx_count.load(std::memory_order_relaxed)
+                 << ",\"dropped_oversize\":" << ch.dropped_oversize.load(std::memory_order_relaxed)
+                 << ",\"bad_encoding\":" << bad_encoding_[index].load(std::memory_order_relaxed) << '}';
     }
-    const bool ready = count > 0 && missing.empty();
+    const bool ready = owned && count > 0 && missing.empty();
     if (ready && !ready_logged_) {
       RCLCPP_INFO(get_logger(), "Camera ingest ready: %d configured views", count);
       ready_logged_ = true;
     } else if (!ready) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Camera ingest waiting for: %s",
-                           count > 0 ? missing.c_str() : "camera configuration");
+                           !owned ? "nothing (superseded by a newer wp3_cpp_ingest on the same segment; stop this one)"
+                                  : (count > 0 ? missing.c_str() : "camera configuration"));
       ready_logged_ = false;
     }
     std_msgs::msg::String message;
     message.data = std::string("{\"configured_ready\":") + (ready ? "true" : "false") +
-        ",\"all_three_ready\":" + (ready && count == 3 ? "true" : "false") + ",\"views\":{" + roles_json.str() + "}}";
+        ",\"all_three_ready\":" + (ready && count == 3 ? "true" : "false") +
+        ",\"configured_views\":" + std::to_string(count) +
+        ",\"missing\":\"" + missing + "\"" +
+        ",\"owns_segment\":" + (owned ? "true" : "false") +
+        ",\"pid\":" + std::to_string(static_cast<long long>(getpid())) +
+        ",\"generation\":" + std::to_string(static_cast<unsigned long long>(my_generation_)) +
+        ",\"shm\":\"" + shm_name_ + "\"" +
+        ",\"views\":{" + roles_json.str() + "}}";
     health_pub_->publish(message);
   }
 
@@ -224,6 +249,22 @@ class WP3CppIngestNode : public rclcpp::Node {
     shm_ = static_cast<wp3_shm::ShmLayout*>(ptr);
     g_shm_ptr.store(shm_, std::memory_order_release);
 
+    // 11 Dec: warn if another ingest is still alive on this segment (relaunch without pkill). It is
+    // superseded below (new generation) and stops writing, but two processes still double the camera load.
+    {
+      const auto& old = shm_->hdr;
+      const uint64_t old_pid = old.producer_pid;
+      const int64_t old_hb = old.producer_heartbeat_mono_ns.load(std::memory_order_acquire);
+      if (old.magic == wp3_shm::kMagic && old.ready.load(std::memory_order_acquire) == 1u && old_pid != 0 &&
+          old_pid != static_cast<uint64_t>(getpid()) && ::kill(static_cast<pid_t>(old_pid), 0) == 0 &&
+          monotonic_ns() - old_hb < 2'000'000'000LL) {
+        RCLCPP_WARN(this->get_logger(),
+                    "Another wp3_cpp_ingest (pid %llu) is still running on %s. This one takes over the segment and "
+                    "the old one stops writing; kill it to free CPU: pkill -f wp3_cpp_ingest_node before relaunching.",
+                    static_cast<unsigned long long>(old_pid), shm_name_.c_str());
+      }
+    }
+
     // Mark not-ready while zeroing and writing header layout offsets
     shm_->hdr.ready.store(0u, std::memory_order_release);
     std::memset(static_cast<void*>(shm_), 0, sizeof(wp3_shm::ShmLayout));
@@ -231,6 +272,7 @@ class WP3CppIngestNode : public rclcpp::Node {
     std::random_device rd;
     uint64_t gen = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(monotonic_ns());
     if (gen == 0) gen = 1;
+    my_generation_ = gen;
 
     auto& h = shm_->hdr;
     h.magic = wp3_shm::kMagic;
@@ -256,7 +298,7 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
   void on_rgb(int cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
-    if (!shm_ || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
+    if (!owns_segment() || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
     auto& ch = shm_->cams[cam_idx];
     const size_t nbytes = msg->data.size();
     if (nbytes == 0 || nbytes > wp3_shm::kMaxRgbBytes) {
@@ -291,6 +333,8 @@ class WP3CppIngestNode : public rclcpp::Node {
     slot.seq.store(s + 2, std::memory_order_release);  // even = published
     if (stamp_ns > 0 && (encoding == wp3_shm::kEncRgb8 || encoding == wp3_shm::kEncBgr8)) {
       last_rgb_[cam_idx].store(rx_mono, std::memory_order_relaxed);
+    } else {
+      bad_encoding_[cam_idx].fetch_add(1, std::memory_order_relaxed);
     }
     ch.rgb_rx_count.fetch_add(1, std::memory_order_relaxed);
     shm_->hdr.producer_heartbeat_mono_ns.store(rx_mono, std::memory_order_relaxed);
@@ -298,7 +342,7 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
   void on_depth(int cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
-    if (!shm_ || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
+    if (!owns_segment() || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
     auto& ch = shm_->cams[cam_idx];
     const size_t nbytes = msg->data.size();
     if (nbytes == 0 || nbytes > wp3_shm::kMaxDepthBytes) {
@@ -333,6 +377,8 @@ class WP3CppIngestNode : public rclcpp::Node {
     slot.seq.store(s + 2, std::memory_order_release);
     if (stamp_ns > 0 && (encoding == wp3_shm::kEnc16UC1 || encoding == wp3_shm::kEnc32FC1)) {
       last_depth_[cam_idx].store(rx_mono, std::memory_order_relaxed);
+    } else {
+      bad_encoding_[cam_idx].fetch_add(1, std::memory_order_relaxed);
     }
     ch.depth_rx_count.fetch_add(1, std::memory_order_relaxed);
     shm_->hdr.producer_heartbeat_mono_ns.store(rx_mono, std::memory_order_relaxed);
@@ -340,7 +386,7 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
   void on_cinfo(int cam_idx, const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
-    if (!shm_ || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
+    if (!owns_segment() || cam_idx < 0 || cam_idx >= static_cast<int>(wp3_shm::kMaxCams)) return;
     if (msg->width == 0 || msg->height == 0 || msg->header.frame_id.empty() ||
         !(std::isfinite(msg->k[0]) && std::isfinite(msg->k[4]) && msg->k[0] > 0 && msg->k[4] > 0)) return;
     auto& ci = shm_->cams[cam_idx].cinfo;
@@ -364,7 +410,7 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
   void on_joint(const sensor_msgs::msg::JointState::ConstSharedPtr& msg) {
-    if (!shm_) return;
+    if (!owns_segment()) return;
     const int64_t rx_ns = this->get_clock()->now().nanoseconds();
     const int64_t stamp_ns =
         static_cast<int64_t>(msg->header.stamp.sec) * 1000000000LL +
@@ -387,7 +433,7 @@ class WP3CppIngestNode : public rclcpp::Node {
   }
 
   void on_gyro(const sensor_msgs::msg::Imu::ConstSharedPtr& msg) {
-    if (!shm_) return;
+    if (!owns_segment()) return;
     const int64_t rx_ns = this->get_clock()->now().nanoseconds();
     const int64_t stamp_ns =
         static_cast<int64_t>(msg->header.stamp.sec) * 1000000000LL +
@@ -405,7 +451,23 @@ class WP3CppIngestNode : public rclcpp::Node {
     slot.seq.store(s + 2, std::memory_order_release);
   }
 
+  // True while this process is the producer the segment header names (see init_shm / destructor).
+  bool owns_segment() const {
+    if (!shm_) return false;
+    const bool mine = shm_->hdr.producer_generation == my_generation_ &&
+                      shm_->hdr.producer_pid == static_cast<uint64_t>(getpid());
+    if (!mine && !superseded_logged_.exchange(true)) {
+      RCLCPP_ERROR(get_logger(),
+                   "wp3_cpp_ingest superseded: a newer ingest re-initialised %s. This process stops writing frames; "
+                   "stop it (Ctrl+C / pkill -f wp3_cpp_ingest_node).", shm_name_.c_str());
+    }
+    return mine;
+  }
+
   std::string shm_name_;
+  uint64_t my_generation_{0};
+  mutable std::atomic<bool> superseded_logged_{false};
+  std::array<std::atomic<uint64_t>, wp3_shm::kMaxCams> bad_encoding_{{0, 0, 0}};
   int shm_fd_{-1};
   wp3_shm::ShmLayout* shm_{nullptr};
   rclcpp::CallbackGroup::SharedPtr cb_group_;
@@ -435,7 +497,8 @@ int main(int argc, char** argv) {
   } catch (const std::exception& e) {
     fprintf(stderr, "[wp3_cpp_ingest] FATAL: %s\n", e.what());
     if (auto* p = g_shm_ptr.load(std::memory_order_acquire)) {
-      p->hdr.ready.store(2u, std::memory_order_release);
+      // Only if the segment still names this process (never shut down a newer ingest's segment).
+      if (p->hdr.producer_pid == static_cast<uint64_t>(getpid())) p->hdr.ready.store(2u, std::memory_order_release);
     }
     rclcpp::shutdown();
     return 1;

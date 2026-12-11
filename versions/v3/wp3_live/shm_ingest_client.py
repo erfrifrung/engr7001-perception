@@ -93,6 +93,7 @@ class ShmIngestClient:
         self._last_joint_seq_seen: dict[int, int] = {}
         self._last_gyro_seq_seen: dict[int, int] = {}
         self._cam_models: dict[int, tuple[int, CameraModel]] = {}
+        self._retired: list[tuple[int, mmap.mmap]] = []
         self.torn_retries: int = 0
         self.torn_drops: int = 0
         self.generation_changes: int = 0
@@ -106,6 +107,16 @@ class ShmIngestClient:
         return self._producer_generation
 
     def close(self) -> None:
+        for fd, mm in self._retired:
+            try:
+                mm.close()
+            except Exception:
+                pass
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+        self._retired.clear()
         if self._mm is not None:
             try:
                 self._mm.close()
@@ -139,7 +150,17 @@ class ShmIngestClient:
             os.close(fd)
             return False
 
-        self.close()
+        # 11 Dec: on a producer restart keep the old mapping alive until close(). Another thread (the node's
+        # wake-up watcher, the health publisher) may be reading it right now; closing it under them raised
+        # "mmap closed or invalid" and killed that thread. The old mapping is the same /dev/shm object anyway.
+        if self._mm is not None:
+            self._retired.append((self._fd, self._mm))
+            while len(self._retired) > 4:     # bounded: free the oldest fd (its mapping is closed by GC)
+                old_fd, _ = self._retired.pop(0)
+                try:
+                    os.close(old_fd)
+                except OSError:
+                    pass
         self._fd = fd
         self._mm = mm
         self._producer_pid = int(pid)
@@ -188,10 +209,62 @@ class ShmIngestClient:
             "shm": self.shm_path,
         }
 
+    def view_status(self, role: str, max_age_ms: float = 1000.0, now_mono_ns: int | None = None) -> dict[str, Any]:
+        """Per-camera readiness straight from shared memory (11 Dec 2026; no ROS needed).
+
+        Mirrors the C++ ``/wp3_live/ingest_health`` test: a view is ``ready`` when its newest RGB and depth frames
+        were received within ``max_age_ms`` (producer CLOCK_MONOTONIC) and valid CameraInfo was written. Adds the
+        receive counters so a camera that never sent anything (``rgb_rx == 0``), sent oversize frames or stalled
+        can be told apart. Read-only; never changes the stream.
+        """
+        out: dict[str, Any] = {"role": role, "ready": False}
+        idx = _ROLE_TO_IDX.get(role)
+        if self._mm is None or idx is None:
+            out["reason"] = "not_connected" if idx is not None else "unknown_role"
+            return out
+        now = time.monotonic_ns() if now_mono_ns is None else int(now_mono_ns)
+        cam_base = self._offsets["off_cams"] + idx * self._offsets["stride_cam"]
+        rgb_rx, dep_rx, oversize = struct.unpack_from("<QQQ", self._mm, cam_base + 16)
+        cinfo_valid = struct.unpack_from("<I", self._mm, cam_base + self._offsets["off_cam_cinfo"] + 8)[0] == 1
+
+        def newest_age_ms(kind: str) -> float | None:
+            arr_off = cam_base + self._offsets["off_cam_rgb" if kind == "rgb" else "off_cam_depth"]
+            stride = self._offsets["stride_rgb" if kind == "rgb" else "stride_depth"]
+            newest = 0
+            for s_i in range(_NUM_SLOTS):
+                seq, stamp_ns, _rx, rx_mono = struct.unpack_from("<Qqqq", self._mm, arr_off + s_i * stride)
+                if seq >= 2 and (seq & 1) == 0 and stamp_ns > 0:
+                    newest = max(newest, int(rx_mono))
+            return None if newest <= 0 else round((now - newest) * 1e-6, 1)
+
+        rgb_age, dep_age = newest_age_ms("rgb"), newest_age_ms("depth")
+        rgb_ok = rgb_age is not None and rgb_age <= max_age_ms
+        dep_ok = dep_age is not None and dep_age <= max_age_ms
+        missing = [k for k, ok in (("rgb", rgb_ok), ("depth", dep_ok), ("camera_info", cinfo_valid)) if not ok]
+        out.update({
+            "ready": not missing, "missing": missing, "rgb_age_ms": rgb_age, "depth_age_ms": dep_age,
+            "camera_info": bool(cinfo_valid), "rgb_rx": int(rgb_rx), "depth_rx": int(dep_rx),
+            "dropped_oversize": int(oversize),
+        })
+        if missing:
+            if oversize and (not rgb_ok or not dep_ok):
+                out["reason"] = "frames_dropped_oversize"  # above 1280x720: change the camera profile
+            elif rgb_rx == 0 and dep_rx == 0:
+                out["reason"] = "no_frames_received"      # topic never arrived: camera node down or wrong namespace
+            elif not rgb_ok or not dep_ok:
+                out["reason"] = "stream_stalled"           # frames came, then stopped (USB drop / node crash)
+            else:
+                out["reason"] = "waiting_camera_info"
+        return out
+
     def global_frame_seq(self) -> int:
-        if self._mm is None:
+        mm = self._mm
+        if mm is None:
             return 0
-        return int(struct.unpack_from("<Q", self._mm, 48)[0])
+        try:
+            return int(struct.unpack_from("<Q", mm, 48)[0])
+        except (ValueError, TypeError):      # closed by another thread (producer gone): no new frames
+            return 0
 
     def read_camera_model(self, role: str) -> CameraModel | None:
         if self._mm is None:
