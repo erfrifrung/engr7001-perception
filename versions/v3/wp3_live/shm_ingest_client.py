@@ -363,6 +363,37 @@ class ShmIngestClient:
             return None, None
         return rgb, dep
 
+    def read_pair_signature(self, pair_meta: dict[str, Any]) -> dict[str, Any] | None:
+        """Async-tick (WP3_ASYNC_TICK=1) helper: slot shapes + a ~1 KB strided RGB sample, WITHOUT copying pixels.
+
+        The sample is the same bytes ``StreamWatchdog.update`` would sample from a full rgb8 copy, so the
+        frozen-stream check keeps working in the parent while the pixel copy happens in the tick worker.
+        Returns None when either slot no longer holds the selected frame (seq changed) or is being written.
+        """
+        if self._mm is None:
+            return None
+        cam_idx = int(pair_meta["cam_idx"])
+        out: dict[str, Any] = {}
+        for kind, slot_key, seq_key in (("rgb", "rgb_slot", "rgb_seq"), ("depth", "depth_slot", "depth_seq")):
+            cam_base = self._offsets["off_cams"] + cam_idx * self._offsets["stride_cam"]
+            arr_off = cam_base + self._offsets["off_cam_rgb" if kind == "rgb" else "off_cam_depth"]
+            stride = self._offsets["stride_rgb" if kind == "rgb" else "stride_depth"]
+            data_off = self._offsets["off_rgb_data" if kind == "rgb" else "off_depth_data"]
+            off = arr_off + int(pair_meta[slot_key]) * stride
+            vals = struct.unpack_from(_SLOT_META_FMT, self._mm, off)
+            s1, w, h, data_bytes = int(vals[0]), int(vals[4]), int(vals[5]), int(vals[7])
+            if s1 != int(pair_meta[seq_key]) or (s1 & 1) or w == 0 or h == 0 or data_bytes == 0:
+                return None
+            if kind == "rgb":
+                step = max(1, data_bytes // 1024)
+                sample = self._mm[off + data_off: off + data_off + data_bytes: step]
+                if struct.unpack_from("<Q", self._mm, off)[0] != s1:
+                    self.torn_retries += 1
+                    return None
+                out["rgb_sample"] = sample
+            out[f"{kind}_hw"] = (h, w)
+        return out
+
     def drain_joint_states(self) -> list[dict[str, Any]]:
         """Return newly published /joint_states samples since last drain, sorted by stamp_ns."""
         if self._mm is None:
