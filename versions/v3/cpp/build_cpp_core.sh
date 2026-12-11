@@ -20,6 +20,6 @@ if grep -qw sse4_1 /proc/cpuinfo 2>/dev/null; then MARCH_FLAGS="$MARCH_FLAGS -ms
 if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then MARCH_FLAGS="$MARCH_FLAGS -mavx2"; fi
 SRCS=("$SCRIPT_DIR/wp3_cpp_core.cpp" "$SCRIPT_DIR/wp3_policy_kernels.cpp" "$SCRIPT_DIR/wp3_cloud_kernels.cpp")
 echo "[wp3_cpp_core] compiling ${SRCS[*]} -> $OUT_SO"
-g++ -O3 -std=c++17 -fPIC -shared -Wall -Wextra -ffp-contract=off -pthread $MARCH_FLAGS \
+g++ -O3 -std=c++17 -fPIC -shared -Wall -Wextra -ffp-contract=off -fno-math-errno -fno-trapping-math -pthread $MARCH_FLAGS \
     -I"$PY_INC" -I"$PB_INC" "${SRCS[@]}" -o "$OUT_SO"
 echo "[wp3_cpp_core] built OK: $(ls -lh "$OUT_SO")"
