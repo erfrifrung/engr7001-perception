@@ -1,0 +1,73 @@
+{
+  "suite": "Suite A \u2014 1,000,000-Trial Vectorized Monte Carlo & State-Machine Fuzz Stress",
+  "total_trials": 1000000,
+  "all_pass": true,
+  "total_elapsed_s": 3.599,
+  "domains": {
+    "D1_yaw_symmetry_quat": {
+      "trials": 250000,
+      "scalar_cross_checks": 10000,
+      "failures": 0,
+      "max_asymmetry_deg": 0.0,
+      "max_periodicity_err_deg": 0.0,
+      "max_quat_roundtrip_err_deg": 0.0,
+      "elapsed_s": 0.101,
+      "pass": true
+    },
+    "D2_kabsch_touchoff_flip": {
+      "trials": 250000,
+      "nominal_touchoff_trials": 150000,
+      "sigma_touch_mm": 0.5,
+      "workspace_xy_err_mm": {
+        "p50": 0.448,
+        "p95": 0.936,
+        "p99": 1.167,
+        "pct_under_3mm_tr1": 100.0
+      },
+      "workspace_z_err_mm": {
+        "p50": 0.343,
+        "p95": 0.994,
+        "p99": 1.298,
+        "pct_under_2mm_tr2": 99.994
+      },
+      "flip_180_trials": 50000,
+      "flip_180_caught_pct": 100.0,
+      "degenerate_noise_trials": 50000,
+      "degenerate_all_finite": true,
+      "degenerate_rms_p50_mm": 13.32,
+      "elapsed_s": 1.01,
+      "pass": true
+    },
+    "D3_multicam_error_budget": {
+      "trials": 250000,
+      "wrist_primary": {
+        "xy_p95_mm": 1.836,
+        "z_p95_mm": 1.381,
+        "yaw_p95_deg": 1.274,
+        "tr1_xy_le_3mm_pct": 99.962,
+        "tr2_z_le_2mm_pct": 99.535,
+        "tr3_yaw_le_2deg_pct": 99.786,
+        "wp5_grasp_envelope_pct": 100.0
+      },
+      "oblique_side_uncorrected_z_p95_mm": 7.325,
+      "oblique_side_bias_corrected_z_p95_mm": 2.201,
+      "fused_3cam": {
+        "xy_p95_mm": 1.516,
+        "z_p95_mm": 1.023,
+        "yaw_p95_deg": 1.079,
+        "wp5_grasp_envelope_pct": 100.0
+      },
+      "elapsed_s": 0.162,
+      "pass": true
+    },
+    "D4_tracker_bridge_fuzz": {
+      "trials": 250000,
+      "actions_emitted": 265024,
+      "crashes": 0,
+      "spurious_symmetry_moves": 0,
+      "invalid_nan_inf_boxes_accepted": 0,
+      "elapsed_s": 2.308,
+      "pass": true
+    }
+  }
+}

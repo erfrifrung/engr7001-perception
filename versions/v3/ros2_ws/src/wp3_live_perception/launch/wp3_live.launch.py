@@ -4,6 +4,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -33,6 +34,7 @@ def generate_launch_description() -> LaunchDescription:
         # V3.2: /tf_static re-read period (<= 0: cache for the node lifetime) and the per-camera plane check.
         DeclareLaunchArgument("static_tf_refresh_s", default_value="1.0"),
         DeclareLaunchArgument("calibration_check", default_value="true"),
+        DeclareLaunchArgument("plane_max_offset_mm", default_value="15.0"),
         DeclareLaunchArgument("tracker_merge_overlapping", default_value=""),
         DeclareLaunchArgument("retire_on_observed_free", default_value=""),
         DeclareLaunchArgument("event_driven_wakeup", default_value="true"),
@@ -43,9 +45,28 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("detector_weights_path", default_value=""),
         DeclareLaunchArgument("visual_prompts_path", default_value=""),
         DeclareLaunchArgument("semantic_prompts", default_value=""),
-        DeclareLaunchArgument("semantic_min_period_s", default_value="0.15"),
+        DeclareLaunchArgument("advisory_mode", default_value="off"),
+        DeclareLaunchArgument("stitch_min_period_s", default_value="2.0"),
+        DeclareLaunchArgument("semantic_min_period_s", default_value="-1.0"),
+        DeclareLaunchArgument("cross_view_max_skew_s", default_value="0.070"),
         DeclareLaunchArgument("enable_gpu_boundaries", default_value="false"),
         DeclareLaunchArgument("gpu_mode", default_value="auto"),
+        DeclareLaunchArgument("use_cpp_ingest", default_value="false"),
+        DeclareLaunchArgument("shm_name", default_value=""),
+        DeclareLaunchArgument("advisory_out_of_process", default_value="true"),
+        Node(
+            package="wp3_cpp_ingest",
+            executable="wp3_cpp_ingest_node",
+            name="wp3_cpp_ingest",
+            output="screen",
+            condition=IfCondition(LaunchConfiguration("use_cpp_ingest")),
+            parameters=[{
+                "wrist_ns": LaunchConfiguration("wrist_ns"),
+                "side_ns": LaunchConfiguration("side_ns"),
+                "third_ns": ParameterValue(LaunchConfiguration("third_ns"), value_type=str),
+                "shm_name": ParameterValue(LaunchConfiguration("shm_name"), value_type=str),
+            }],
+        ),
         Node(
             package="wp3_live_perception",
             executable="wp3_live_node",
@@ -68,6 +89,7 @@ def generate_launch_description() -> LaunchDescription:
                 "persistent_joint_occlusion": ParameterValue(LaunchConfiguration("persistent_joint_occlusion"), value_type=bool),
                 "reanchor_after": ParameterValue(LaunchConfiguration("reanchor_after"), value_type=int),
                 "static_tf_refresh_s": ParameterValue(LaunchConfiguration("static_tf_refresh_s"), value_type=float),
+                "plane_max_offset_mm": ParameterValue(LaunchConfiguration("plane_max_offset_mm"), value_type=float),
                 "calibration_check": ParameterValue(LaunchConfiguration("calibration_check"), value_type=bool),
                 "tracker_merge_overlapping": ParameterValue(LaunchConfiguration("tracker_merge_overlapping"), value_type=str),
                 "retire_on_observed_free": ParameterValue(LaunchConfiguration("retire_on_observed_free"), value_type=str),
@@ -79,9 +101,15 @@ def generate_launch_description() -> LaunchDescription:
                 "detector_weights_path": ParameterValue(LaunchConfiguration("detector_weights_path"), value_type=str),
                 "visual_prompts_path": ParameterValue(LaunchConfiguration("visual_prompts_path"), value_type=str),
                 "semantic_prompts": ParameterValue(LaunchConfiguration("semantic_prompts"), value_type=str),
+                "advisory_mode": ParameterValue(LaunchConfiguration("advisory_mode"), value_type=str),
+                "stitch_min_period_s": ParameterValue(LaunchConfiguration("stitch_min_period_s"), value_type=float),
+                "cross_view_max_skew_s": ParameterValue(LaunchConfiguration("cross_view_max_skew_s"), value_type=float),
                 "semantic_min_period_s": ParameterValue(LaunchConfiguration("semantic_min_period_s"), value_type=float),
                 "enable_gpu_boundaries": ParameterValue(LaunchConfiguration("enable_gpu_boundaries"), value_type=bool),
                 "gpu_mode": ParameterValue(LaunchConfiguration("gpu_mode"), value_type=str),
+                "use_cpp_ingest": ParameterValue(LaunchConfiguration("use_cpp_ingest"), value_type=bool),
+                "shm_name": ParameterValue(LaunchConfiguration("shm_name"), value_type=str),
+                "advisory_out_of_process": ParameterValue(LaunchConfiguration("advisory_out_of_process"), value_type=bool),
             }],
         ),
     ])

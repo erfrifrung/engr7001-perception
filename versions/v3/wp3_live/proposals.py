@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .config import BlockSpec, PolicyThresholds
+from .cpp_policy import policy_kernels
 from .fast_ops import (
     bilinear_sample_fast,
     fast_median_1d,
@@ -93,6 +94,7 @@ class BlockFit:
     points_xyz: np.ndarray = field(repr=False)
     cell_mask: np.ndarray | None = field(default=None, repr=False)
     covariance_xy_m2: np.ndarray | None = None
+    footprint_measured: bool = True
 
 
 @dataclass
@@ -174,6 +176,38 @@ def fit_cuboid_top(
         if not any(abs((y - y0 + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3 for y0 in candidates):
             candidates.append(float(y))
 
+    min_area = bool(getattr(block, "yaw_min_area", False))
+    if min_area:
+        def _area(y: float) -> float:
+            cy, sy = np.float32(np.cos(y)), np.float32(np.sin(y))
+            l2 = centered_f32 @ np.array([[cy, -sy], [sy, cy]], dtype=np.float32)
+            # 1..99% avoids the ~2-5.5 deg spurious off-axis minimum of 4..96% quantiles while rejecting gross outliers.
+            a, b = fast_percentiles_2col(l2, 1.0, 99.0)
+            sp = b - a
+            return float(sp[0]) * float(sp[1])
+
+        if block.is_square:
+            # Square props have degenerate 2nd-moment PCA: combine closed-form 4th-moment phasor
+            # (noise-robust bulk estimator) and 98.5%-trimmed minAreaRect (O(1/N) boundary estimator),
+            # then let 1..99% robust area select the tighter fit.
+            r2 = centered[:, 0] * centered[:, 0] + centered[:, 1] * centered[:, 1]
+            sq_cands: list[float] = []
+            keep = r2 <= float(np.percentile(r2, 99.0))
+            if int(np.count_nonzero(keep)) >= 12:
+                z = centered[keep, 0] + 1j * centered[keep, 1]
+                m4 = complex(np.mean(z ** 4))
+                if abs(m4) > 1e-18:
+                    sq_cands.append(float(0.25 * np.arctan2(-m4.imag, -m4.real)))
+            keep_mar = r2 <= float(np.percentile(r2, 98.5))
+            if int(np.count_nonzero(keep_mar)) >= 12:
+                rect = cv2.minAreaRect(centered[keep_mar].astype(np.float32))
+                sq_cands.append(float(np.radians(rect[2])))
+            for ys in sq_cands:
+                if not any(abs((ys - y0 + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3 for y0 in candidates):
+                    candidates.append(ys)
+        area_of = {float(y): _area(y) for y in candidates}
+        a_min = min(area_of.values())
+
     best = None
     best_diag: dict[str, Any] | None = None
     inv_cell = np.float32(1.0 / fill_cell_m)
@@ -220,8 +254,14 @@ def fit_cuboid_top(
         ok_size = bool(np.all(err <= block.size_tol))
         if ok_size and fill >= block.min_fill:
             cen_xy = mean_xy + rot.astype(np.float64) @ ((lo + hi).astype(np.float64) * 0.5)
-            if best is None or size_err < best[0]:
-                best = (size_err, cen_xy, yaw_use, diag, fill)
+            if min_area:
+                is_row = abs((yaw - row_yaw_rad + 0.5 * half_pi) % half_pi - 0.5 * half_pi) < 1e-3
+                key = a_min if (is_row and area_of[float(yaw)] <= a_min * 1.003) else area_of[float(yaw)]
+                key = key - (1e-12 if is_row else 0.0)
+            else:
+                key = size_err
+            if best is None or key < best[0]:
+                best = (key, cen_xy, yaw_use, diag, fill)
 
     if best is None:
         assert best_diag is not None
@@ -232,7 +272,8 @@ def fit_cuboid_top(
         )
         return None, best_diag
 
-    size_err, cen_xy, yaw_use, diag, fill = best
+    _, cen_xy, yaw_use, diag, fill = best
+    size_err = float(diag["size_err"])
     yaw_out = fold_yaw_rad(yaw_use, row_yaw_rad, block.is_square)
     yaw_deg = float(np.degrees(yaw_out) % block.yaw_symmetry_deg)
     z_top = fast_median_1d(points_xyz[:, 2])
@@ -250,6 +291,10 @@ def fit_cuboid_top(
         points_xyz=points_xyz,
         covariance_xy_m2=cov / max(1, len(points_xyz)),
     )
+    if bool(getattr(block, "enable_gnc_irls_fit", False)):
+        from .v34_research import gnc_irls_refine_cuboid_top
+        fit, gnc_diag = gnc_irls_refine_cuboid_top(points_xyz, fit, block)
+        diag["gnc"] = gnc_diag
     return fit, diag
 
 
@@ -338,6 +383,12 @@ def _count_periodic_dark_peaks(
     pts3[:, :, 2] = np.float32(z_top)
     uv, _ = cv2.projectPoints(pts3.reshape(-1, 3), img_ctx.rvec_ct, img_ctx.tvec_ct, img_ctx.K, img_ctx.D)
     uv = uv.reshape(-1, 2)
+    _pk = policy_kernels()
+    if _pk is not None and img_ctx.gray_img.dtype == np.uint8:
+        step = (hi_a - lo_a) / max(1, n_along)
+        return int(_pk.stripe_peaks(img_ctx.gray_img, np.asarray(uv, dtype=np.float32), n_along, n_st,
+                                    max(3, int(round(0.006 / step))), max(2, int(round(0.004 / step))),
+                                    float(blackhat_thresh)))
     gvals, inside = _bilinear_sample(img_ctx.gray_img, uv)
     ggrid = np.where(inside, gvals, np.float32(np.nan)).reshape(n_along, n_st)
     valid_a = np.sum(np.isfinite(ggrid), axis=1) >= 5
@@ -420,6 +471,10 @@ def _sample_rgb_grids_batch(
     pts3[:, :, :, 2] = np.float32(z_top)
     uv_all, _ = cv2.projectPoints(pts3.reshape(-1, 3), img_ctx.rvec_ct, img_ctx.tvec_ct, img_ctx.K, img_ctx.D)
     uv_all = uv_all.reshape(-1, 2)
+    _pk = policy_kernels()
+    if _pk is not None and img_ctx.gray_img.dtype == np.uint8 and img_ctx.rgb_img.dtype == np.uint8:
+        g_all, bgr_all = _pk.sample_gray_bgr(img_ctx.gray_img, img_ctx.rgb_img, np.asarray(uv_all, dtype=np.float32))
+        return g_all.reshape(n_cuts, n_off, n_st), bgr_all.reshape(n_cuts, n_off, n_st, 3)
     g_all, in_all = _bilinear_sample(img_ctx.gray_img, uv_all)
     bgr_all, _ = _bilinear_sample(img_ctx.bgr_img, uv_all)
     g_grids = np.where(in_all, g_all, np.float32(np.nan)).reshape(n_cuts, n_off, n_st)
@@ -629,6 +684,35 @@ def _coarse_rgb_cut_plausible(
     return float(np.mean(stc_c[vst_c] >= 5.0)) >= 0.25
 
 
+_MAR_MEMO: list = [None, None]
+
+
+def min_area_rect_cached(xy: np.ndarray):
+    """cv2.minAreaRect, reusing the last result for an identical point array when WP3_CPP_POLICY is on (the
+    partition search and the occlusion-truncation search fit the same oversized component in one epoch)."""
+    if policy_kernels() is None:
+        return cv2.minAreaRect(xy)
+    key = (xy.shape, xy.dtype.str, xy.tobytes())
+    if _MAR_MEMO[0] == key:
+        return _MAR_MEMO[1]
+    rect = cv2.minAreaRect(xy)
+    _MAR_MEMO[0], _MAR_MEMO[1] = key, rect
+    return rect
+
+
+def _coarse_rgb_plausible_from_stats(st: tuple, th: PolicyThresholds) -> bool:
+    """_coarse_rgb_cut_plausible from the C++ statistics (same decisions; the norm stays in NumPy for parity)."""
+    rows_ok, trough_c, grad_c, bl_c, br_c, n_vst, n_ge5 = st
+    if not rows_ok:
+        return False
+    cstep_c = float(np.linalg.norm(bl_c - br_c))
+    if not ((trough_c >= 0.40 * th.rgb_trough_min and grad_c >= 0.40 * th.rgb_grad_min) or cstep_c >= 0.50 * th.rgb_color_step_min):
+        return False
+    if n_vst < 4:
+        return False
+    return float(n_ge5 / n_vst) >= 0.25
+
+
 def evaluate_warm_start_hypothesis(
     pts_xyz: np.ndarray,
     img_ctx: ImageProjectionContext | None,
@@ -715,7 +799,7 @@ def enumerate_partition_hypotheses(
     centered = xy.astype(np.float64) - c_xy
     cov = (centered.T @ centered) / max(1, len(xy) - 1)
     _, vecs = np.linalg.eigh(cov)
-    rect = cv2.minAreaRect(xy)
+    rect = min_area_rect_cached(xy)
     box = cv2.boxPoints(rect)
     # Edge-aligned minAreaRect directions take precedence in the 5 deg de-duplication below: a small end
     # stagger tilts the PCA axis by ~4 deg, which previously evicted the exact edge direction (3 mm dead zone).
@@ -773,10 +857,17 @@ def enumerate_partition_hypotheses(
         s_span = float((p_hi - margin) - s0)
 
         # Evaluate cheap depth cues first
-        depth_by_idx: dict[int, tuple[float, float, float, bool, bool]] = {
-            idx_c: _evaluate_depth_cues_only(heights, along - cv_m, th)
-            for idx_c, cv_m in enumerate(unique_vals)
-        }
+        _pk = policy_kernels()
+        if _pk is not None:
+            depth_by_idx: dict[int, tuple[float, float, float, bool, bool]] = dict(enumerate(_pk.depth_cues_batch(
+                heights, along, [float(v) for v in unique_vals], float(th.flank_inner_m), float(th.flank_outer_m),
+                int(th.flank_min_pts), float(th.depth_step_min_m), float(th.face_step_min_m),
+                float(th.depth_trough_min_m))))
+        else:
+            depth_by_idx = {
+                idx_c: _evaluate_depth_cues_only(heights, along - cv_m, th)
+                for idx_c, cv_m in enumerate(unique_vals)
+            }
 
         # Coarse-to-fine batched RGB sampling across candidate cuts:
         # Stage A samples 11 even stations; Stage B fills 10 odd stations ONLY for surviving cuts!
@@ -788,10 +879,17 @@ def enumerate_partition_hypotheses(
                 st_even = s0 + s_span * _EVEN_UNIT_F32
                 gc_all, bc_all = _sample_rgb_grids_batch(unique_vals, d, perp_d, z_top, offsets, st_even, img_ctx)
                 keep_idxs = []
-                for idx_c in range(len(unique_vals)):
-                    d_ok = depth_by_idx[idx_c][3] or depth_by_idx[idx_c][4]
-                    if d_ok or _coarse_rgb_cut_plausible(gc_all[idx_c], bc_all[idx_c], th):
-                        keep_idxs.append(idx_c)
+                if _pk is not None:
+                    need = [i for i in range(len(unique_vals)) if not (depth_by_idx[i][3] or depth_by_idx[i][4])]
+                    stats = dict(zip(need, _pk.coarse_rgb_stats_batch(gc_all, bc_all, np.asarray(need, np.int64))))
+                    for idx_c in range(len(unique_vals)):
+                        if idx_c not in stats or _coarse_rgb_plausible_from_stats(stats[idx_c], th):
+                            keep_idxs.append(idx_c)
+                else:
+                    for idx_c in range(len(unique_vals)):
+                        d_ok = depth_by_idx[idx_c][3] or depth_by_idx[idx_c][4]
+                        if d_ok or _coarse_rgb_cut_plausible(gc_all[idx_c], bc_all[idx_c], th):
+                            keep_idxs.append(idx_c)
                 active_idxs = keep_idxs
                 if keep_idxs:
                     st_odd = s0 + s_span * _ODD_UNIT_F32

@@ -48,6 +48,8 @@ from .side_verifier import (
     detect_side_facade_slots,
     score_partition_multiview,
 )
+from .cpp_policy import policy_kernels
+from .proposals import min_area_rect_cached
 from .temporal_cache import EpochTemporalCache, WarmStartEntry
 from .tiling import ViewDepth
 from .v3_regions import robot_unknown_cells, run_v3_regions
@@ -119,6 +121,134 @@ class EpochResult:
     free_space: FreeSpaceMap | None = None   # V3.2: observed heightmap, the tracker's only evidence for "removed"
 
 
+
+
+
+
+def _build_v34_free_space(
+    *,
+    primary: ViewInput,
+    grid: HeightmapGrid,
+    h_max: np.ndarray,
+    side: ViewInput | None,
+    third: ViewInput | None,
+    config: RuntimeConfig,
+    bias_comp: Any,
+):
+    """Build either bias-clamped FreeSpaceMap or multi-view Yager EvidentialFreeSpaceMap."""
+    from .v34_research import EvidentialFreeSpaceMap, ViewEvidenceGrid
+
+    h_occ = bias_comp.compensate_heightmap_occ(primary.role, grid, h_max) if bias_comp is not None else h_max
+    if not bool(getattr(config, "enable_evidential_free_space", False)):
+        return FreeSpaceMap(grid=grid, h_max=h_occ, stamp_ns=primary.stamp_ns)
+
+    views = [ViewEvidenceGrid(role=primary.role, grid=grid, h_max=h_occ, is_fresh=True, is_oblique=(primary.role != "wrist"))]
+
+    def _lazy_oblique() -> list[ViewEvidenceGrid]:
+        extra: list[ViewEvidenceGrid] = []
+        for sv in (side, third):
+            if sv is None or sv.T_table_cam is None or not sv.is_fresh or sv.is_frozen:
+                continue
+            min_d = config.side.min_depth_m if sv.role == "tripod" else config.third.min_depth_m
+            max_d = config.side.max_depth_m if sv.role == "tripod" else config.third.max_depth_m
+            dep = deproject_roi_points_fast(
+                sv.depth_raw, None, sv.cam, sv.T_table_cam,
+                config.roi_xyz_min, config.roi_xyz_max,
+                min_depth_m=min_d, max_depth_m=max_d,
+            )
+            pts_s = dep["pts_tbl_f32"][::2]
+            if len(pts_s) >= 20:
+                hm_s = build_heightmap_fast(pts_s, None, grid)
+                extra.append(ViewEvidenceGrid(role=sv.role, grid=grid, h_max=hm_s.h_max, is_fresh=True, is_oblique=True))
+        return extra
+
+    return EvidentialFreeSpaceMap(views=views, stamp_ns=primary.stamp_ns, lazy_views_fn=_lazy_oblique)
+
+
+def compute_cross_view_disagreement(
+    poses: list[BlockFit],
+    views: dict[str, SideViewData | None],
+    block: BlockSpec,
+    *,
+    warn_mm: float = 15.0,
+) -> dict[str, Any]:
+    """TR-10 diagnostic: reprojection depth disagreement (mm) of primary blocks in corroborating views.
+
+    TablePlaneCheck catches pitch/roll/Z drift, but an in-plane camera pan or slide parallel to the
+    table leaves the plane invariant. Projecting a 5x5 grid on each primary block's top face into each
+    corroborating view's depth map measures |z_obs - z_exp| in <0.05 ms and flags shifted cameras
+    (> warn_mm) without altering pose authority.
+    """
+    per_view: dict[str, Any] = {}
+    suspect: list[str] = []
+    max_mm = 0.0
+    if not poses:
+        return {"status": "no_poses", "max_mm": None, "warn_mm": float(warn_mm), "suspect_cameras": [], "views": {}}
+    us = np.linspace(-0.35 * float(block.major_m), 0.35 * float(block.major_m), 5, dtype=np.float64)
+    vs = np.linspace(-0.35 * float(block.minor_m), 0.35 * float(block.minor_m), 5, dtype=np.float64)
+    uu, vv = np.meshgrid(us, vs)
+    local_u = uu.ravel()
+    local_v = vv.ravel()
+
+    for role, sv in views.items():
+        if sv is None or getattr(sv, "T_table_cam", None) is None or getattr(sv, "depth_m", None) is None:
+            continue
+        depth_m = sv.depth_m
+        h_img, w_img = depth_m.shape[:2]
+        T_cam_tbl = np.linalg.inv(np.asarray(sv.T_table_cam, dtype=np.float64))
+        R_ct = T_cam_tbl[:3, :3]
+        t_ct = T_cam_tbl[:3, 3]
+        K = np.asarray(sv.cam.K, dtype=np.float64).reshape(3, 3)
+        fx, fy, cx, cy = float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
+        block_errs: list[float] = []
+        for f in poses:
+            c = float(np.cos(f.yaw_rad))
+            s = float(np.sin(f.yaw_rad))
+            pts_tbl = np.column_stack((
+                float(f.xy_m[0]) + c * local_u - s * local_v,
+                float(f.xy_m[1]) + s * local_u + c * local_v,
+                np.full(local_u.shape, float(f.z_top_m), dtype=np.float64),
+            ))
+            pts_cam = (pts_tbl @ R_ct.T) + t_ct
+            z_exp = pts_cam[:, 2]
+            in_front = z_exp > 0.08
+            if int(np.count_nonzero(in_front)) < 8:
+                continue
+            px = np.rint(fx * (pts_cam[in_front, 0] / z_exp[in_front]) + cx).astype(np.int32)
+            py = np.rint(fy * (pts_cam[in_front, 1] / z_exp[in_front]) + cy).astype(np.int32)
+            inside = (px >= 0) & (px < w_img) & (py >= 0) & (py < h_img)
+            if int(np.count_nonzero(inside)) < 8:
+                continue
+            z_obs = depth_m[py[inside], px[inside]].astype(np.float64)
+            z_e = z_exp[in_front][inside]
+            valid = np.isfinite(z_obs) & (z_obs > 0.08) & (z_obs < 3.0)
+            if int(np.count_nonzero(valid)) < 8:
+                continue
+            # Ignore foreground occlusion (z_obs << z_e, e.g. robot arm in front of block);
+            # flag background miss or depth disagreement where camera sees through expected block.
+            diffs_mm = np.abs(z_obs[valid] - z_e[valid]) * 1000.0
+            not_arm_occluded = (z_e[valid] - z_obs[valid]) < 0.06
+            if int(np.count_nonzero(not_arm_occluded)) < 8:
+                continue
+            block_errs.append(float(np.median(diffs_mm[not_arm_occluded])))
+        if block_errs:
+            v_med = round(float(np.median(block_errs)), 2)
+            v_max = round(float(max(block_errs)), 2)
+            per_view[role] = {"median_mm": v_med, "max_mm": v_max, "n_blocks": len(block_errs)}
+            if v_max > max_mm:
+                max_mm = v_max
+            if v_max > warn_mm:
+                suspect.append(role)
+    if not per_view:
+        return {"status": "no_corroborating_depth", "max_mm": None, "warn_mm": float(warn_mm), "suspect_cameras": [], "views": {}}
+    return {
+        "status": "suspect" if suspect else "ok",
+        "max_mm": round(max_mm, 2),
+        "warn_mm": float(warn_mm),
+        "suspect_cameras": suspect,
+        "views": per_view,
+    }
+
 def _select_primary_and_side(
     wrist: ViewInput | None,
     side: ViewInput | None,
@@ -184,6 +314,9 @@ def _resolve_oversized_region(
         }
 
     block = config.block
+    if bool(getattr(config, 'enable_gnc_irls_fit', False)) and not getattr(block, 'enable_gnc_irls_fit', False):
+        from dataclasses import replace as _dc_replace
+        block = _dc_replace(block, enable_gnc_irls_fit=True)
     th = config.thresholds
     require_unique_square = config.require_unique_square_evidence
 
@@ -372,7 +505,7 @@ def _occlusion_truncated_hypotheses(
         ring = cv2.dilate(cells, kern).astype(bool) & ~cells.astype(bool)
         return int(np.count_nonzero(ring & occluder))
 
-    rect = cv2.minAreaRect(xy)
+    rect = min_area_rect_cached(xy)
     box = cv2.boxPoints(rect)
     out: list[tuple[PartitionHypothesis, np.ndarray]] = []
     for v in (box[1] - box[0], box[2] - box[1]):
@@ -430,6 +563,12 @@ def _depth_to_float32_roi(
 ) -> np.ndarray:
     if np.issubdtype(depth_raw.dtype, np.floating):
         return depth_raw.astype(np.float32, copy=False)
+    _pk = policy_kernels()
+    if _pk is not None and depth_raw.dtype == np.uint16 and depth_raw.ndim == 2:
+        H, W = depth_raw.shape
+        u0, v0, u1, v1 = bbox if bbox is not None else (0, 0, W, H)
+        if min(u0, v0, u1, v1) >= 0:      # negative bounds keep numpy's wrap-around semantics below
+            return _pk.depth_to_f32_roi(depth_raw, float(cam.depth_scale_m), int(u0), int(v0), int(u1), int(v1))
     if bbox is None:
         return depth_raw.astype(np.float32) * np.float32(cam.depth_scale_m)
     H, W = depth_raw.shape[:2]
@@ -602,6 +741,22 @@ def run_perception_epoch(
     pts_cam = deproj["pts_cam_f32"]
     pts_tbl = deproj["pts_tbl_f32"]
     rgb_pts = deproj["rgb_u8"]
+    v34_bias_diag: dict[str, Any] = {}
+    v34_bias_comp = None
+    if bool(getattr(config, "enable_oblique_bias_comp", False)) and primary.role != "wrist" and T_tc is not None and primary.pose_frame_mode != "plane":
+        from .v34_research import ObliqueBiasCompensator
+        v34_bias_comp = ObliqueBiasCompensator()
+        m_bias = v34_bias_comp.fit_from_table_points(primary.role, pts_tbl)
+        if m_bias is not None:
+            pts_tbl = v34_bias_comp.compensate_points_pose(primary.role, pts_tbl)
+            v34_bias_diag = {
+                "role": primary.role,
+                "e_mm": round(m_bias.e * 1000.0, 3),
+                "rms_mm": round(m_bias.rms_m * 1000.0, 3),
+                "status": v34_bias_comp.status.get(primary.role, "active"),
+            }
+        else:
+            v34_bias_diag = {"role": primary.role, "status": v34_bias_comp.status.get(primary.role, "skipped")}
 
     if T_tc is None or primary.pose_frame_mode == "plane":
         fit = fit_table_plane_fast(pts_cam.astype(np.float64), rng_triples, config.plane_tolerance_m, config.min_plane_support)
@@ -983,6 +1138,11 @@ def run_perception_epoch(
 
     poses = [f for f, _ in confident_with_src]
     pose_sources = [s for _, s in confident_with_src]
+    cross_view_diag = compute_cross_view_disagreement(
+        poses,
+        {"tripod": side_data, "third": third_data if third_for_cuts else None},
+        block,
+    )
     ev_log = {
         "crop_frac": round(deproj["crop_frac"], 3),
         "bbox_2d": deproj["bbox_2d"],
@@ -992,6 +1152,7 @@ def run_perception_epoch(
         "plane_sup_pct": plane_sup_pct,
         "split_logs": split_logs,
         "verifier": verifier_stats,
+        "cross_view_disagreement": cross_view_diag,
         **({"third_cut_verdicts": two_side_verifier.third_verdicts} if two_side_verifier is not None else {}),
         **view_diag,
     }
@@ -1015,7 +1176,15 @@ def run_perception_epoch(
         third_img_ctx=third_data.img_ctx if third_data is not None else None,
         hm_grid=grid,
         label_map=label_map,
-        free_space=FreeSpaceMap(grid=grid, h_max=hm.h_max, stamp_ns=primary.stamp_ns),
+        free_space=(
+            _build_v34_free_space(
+                primary=primary, grid=grid, h_max=hm.h_max,
+                side=secondary, third=third if third_for_cuts else None,
+                config=config, bias_comp=v34_bias_comp,
+            )
+            if (bool(getattr(config, "enable_evidential_free_space", False)) or v34_bias_comp is not None)
+            else FreeSpaceMap(grid=grid, h_max=hm.h_max, stamp_ns=primary.stamp_ns)
+        ),
     )
     if temporal_cache is not None:
         if verifier_stats.get("vetoed", 0) > 0:

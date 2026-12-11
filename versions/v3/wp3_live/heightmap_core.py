@@ -74,6 +74,21 @@ def build_heightmap_fast(
             np.zeros(0, dtype=np.int32), pts_tbl, np.zeros((0, 3), dtype=np.uint8)
         )
 
+    from .cpp_bridge import get_cpp_core
+    _cpp = get_cpp_core()
+    if _cpp is not None:
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        h_out, h_filled, c_rgb, c_val, cnts, flat_out, pts_out, rgb_out = (
+            _pk.build_heightmap_v2 if _pk is not None else _cpp.build_heightmap_cpp)(
+            np.asarray(pts_tbl, dtype=np.float32),
+            np.asarray(rgb_pts, dtype=np.uint8) if rgb_pts is not None else None,
+            float(grid.x0), float(grid.y0), float(grid.cell_m),
+            int(nx), int(ny),
+            float(zlim[0]), float(zlim[1]),
+        )
+        return HeightmapResult(grid, h_out, h_filled, c_rgb, c_val, cnts, flat_out, pts_out, rgb_out)
+
     pts = np.asarray(pts_tbl, dtype=np.float32)
     rgb = np.asarray(rgb_pts, dtype=np.uint8) if rgb_pts is not None else np.zeros((len(pts), 3), dtype=np.uint8)
     z_col = pts[:, 2]
@@ -174,16 +189,28 @@ def extract_height_band_components(
         mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, _MORPH_CROSS_3X3)
         n_comp, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         cell_lut = labels.reshape(-1)
-        pt_cell_lbls = cell_lut[hm.pts_cell_flat]
-        z_in_band = (z_all >= lo_m - 0.003) & (z_all <= hi_m + 0.003)
+        from .cpp_bridge import get_cpp_core
+        _cpp = get_cpp_core()
+        buckets = None
+        if _cpp is not None and n_comp > 1 and len(hm.pts_cell_flat) > 0:
+            buckets = _cpp.group_component_points_cpp(
+                cell_lut.astype(np.int32, copy=False),
+                hm.pts_cell_flat.astype(np.int32, copy=False),
+                hm.pts_tbl.astype(np.float32, copy=False),
+                int(n_comp),
+                float(lo_m - 0.003),
+                float(hi_m + 0.003),
+            )
+        else:
+            pt_cell_lbls = cell_lut[hm.pts_cell_flat]
+            z_in_band = (z_all >= lo_m - 0.003) & (z_all <= hi_m + 0.003)
         for k in range(1, n_comp):
             area = int(stats[k, cv2.CC_STAT_AREA])
             if area < min_area_cells:
                 continue
             comp_mask = labels == k
             seen_mask |= comp_mask
-            pt_sel = (pt_cell_lbls == k) & z_in_band
-            pts_k = hm.pts_tbl[pt_sel]
+            pts_k = buckets[k] if buckets is not None else hm.pts_tbl[(pt_cell_lbls == k) & z_in_band]
             if len(pts_k) < 12:
                 continue
             regions.append({

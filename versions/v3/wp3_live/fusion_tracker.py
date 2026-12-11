@@ -1,5 +1,6 @@
 """Late view association, MDS track confirmation, 1.8 s occlusion hold, and frozen-stream watchdog."""
 from __future__ import annotations
+import math
 
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -140,6 +141,7 @@ def tracker_from_config(cfg: Any) -> "WP3TemporalTracker":
         retire_on_observed_free=getattr(cfg, "retire_on_observed_free", False),
         hidden_retire_max_s=getattr(cfg, "hidden_retire_max_s", 60.0),
         free_confirm_frames=getattr(cfg, "free_confirm_frames", 3),
+        enable_lie_kf=bool(getattr(cfg, "enable_lie_kf", False)),
     )
 
 
@@ -148,7 +150,8 @@ class WP3TemporalTracker:
 
     def __init__(self, block: BlockSpec, th: PolicyThresholds, *, persistent_joint_occlusion: bool = False,
                  reanchor_after: int = 0, merge_overlapping: bool = False, retire_on_observed_free: bool = False,
-                 hidden_retire_max_s: float = 60.0, free_confirm_frames: int = 3) -> None:
+                 hidden_retire_max_s: float = 60.0, free_confirm_frames: int = 3,
+                 enable_lie_kf: bool = False) -> None:
         self.block = block
         self.th = th
         # V3.2: merge tracks that cannot be two physical blocks (see _merge_physically_overlapping). False = V3.1.
@@ -163,6 +166,9 @@ class WP3TemporalTracker:
         self._tracks: dict[int, TrackedBlock] = {}
         self._next_id: int = 1
         self._last_now_s: float = -np.inf
+        self.enable_lie_kf = bool(enable_lie_kf)
+        from .v34_research import SymmetryLieKalmanFilter
+        self._lie_kf = SymmetryLieKalmanFilter() if self.enable_lie_kf else None
         # V3 (D4): identities of identical blocks hidden at the same time stay unverified until retirement;
         # DISPLACED tracks re-anchor after N consistent fresh observations.  Both off = V2 behaviour.
         self.persistent_joint_occlusion = bool(persistent_joint_occlusion)
@@ -174,6 +180,8 @@ class WP3TemporalTracker:
         self._tracks.clear()
         self._next_id = 1
         self._last_now_s = -np.inf
+        if self._lie_kf is not None:
+            self._lie_kf.reset_all()
         self._co_hidden.clear()
         self._unverified.clear()
 
@@ -197,8 +205,12 @@ class WP3TemporalTracker:
         if not np.isfinite(now_s):
             raise ValueError("Tracker clock must be finite")
         if now_s < self._last_now_s:
-            # Handle bag seek backwards cleanly
-            self.reset()
+            if (self._last_now_s - now_s) > 0.5:
+                # Genuine backwards bag seek (>0.5 s): reset cleanly
+                self.reset()
+            else:
+                # Small NTP/wall-clock step or executor jitter (<0.5 s): clamp instead of wiping obstacles!
+                now_s = self._last_now_s
         self._last_now_s = now_s
 
         max_unseen_s = self.hidden_retire_max_s if self.retire_on_observed_free else self.th.retire_s
@@ -320,10 +332,23 @@ class WP3TemporalTracker:
                 snap_ok = bool(
                     confirmed and (not shifted) and (not id_ambig) and t_side and (stamp_ns >= tr.observation_stamp_ns)
                 )
+                fit_use = new_fit
+                if self._lie_kf is not None and state in ("MEASURED", "DISPLACED"):
+                    f_xy, f_ztop, f_yaw, _ = self._lie_kf.update(
+                        tid, new_fit.xy_m, new_fit.z_top_m, new_fit.yaw_rad, now_s, is_square=self.block.is_square,
+                    )
+                    fit_use = replace(
+                        new_fit,
+                        xy_m=f_xy,
+                        z_top_m=f_ztop,
+                        z_center_m=f_ztop - 0.5 * float(self.block.height_m),
+                        yaw_rad=f_yaw,
+                        yaw_deg_mod=math.degrees(f_yaw) % (90.0 if self.block.is_square else 180.0),
+                    )
                 self._tracks[tid] = TrackedBlock(
                     track_id=tid,
                     block_name=f"B{tid:02d}",
-                    fit=new_fit,
+                    fit=fit_use,
                     source=new_src,
                     state=state,
                     mds_score=mds,

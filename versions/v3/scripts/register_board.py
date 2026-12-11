@@ -12,7 +12,7 @@ from cv_bridge import CvBridge
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, Image, JointState
 from tf2_ros import Buffer, TransformException, TransformListener
 
 
@@ -27,6 +27,29 @@ SEED_MAX_ROTATION_DEG = 45.0
 
 def stamp(msg):
     return msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+
+
+def orientation_seed(reference, role):
+    if not isinstance(reference, dict):
+        raise ValueError("Expected a board reference object")
+    seeds = reference.get("diagnostics") or reference.get("poses", {})
+    if not isinstance(seeds, dict):
+        raise ValueError("Expected per-camera orientation seeds")
+    if role not in seeds:
+        return None
+    entry = seeds[role]
+    if not isinstance(entry, dict):
+        raise ValueError(f"{role}: invalid orientation seed")
+    try:
+        seed = np.asarray(entry.get("board_top_from_optical", entry.get("board_from_optical")), dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{role}: invalid orientation seed") from exc
+    if (seed.shape != (4, 4) or not np.isfinite(seed).all()
+            or not np.allclose(seed[3], [0, 0, 0, 1])
+            or not np.allclose(seed[:3, :3].T @ seed[:3, :3], np.eye(3), atol=1e-4)
+            or not np.isclose(np.linalg.det(seed[:3, :3]), 1.0, atol=1e-4)):
+        raise ValueError(f"{role}: invalid orientation seed")
+    return seed
 
 
 def projection(points, camera_from_board, k, d):
@@ -171,7 +194,6 @@ def main():
     out, roles = args.out, args.roles
     out.mkdir(parents=True, exist_ok=False)
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
-    seeds = reference.get("diagnostics", reference.get("poses", {}))
     grid = UNIT_GRID * (args.pitch_mm * .001)
     cv2.setNumThreads(1)
     rclpy.init()
@@ -181,6 +203,8 @@ def main():
     messages = {role: {} for role in roles}
     info = {}
     samples = {role: [] for role in roles}
+    latest_joints: list[float] | None = None
+    latest_joints_stamp_ns: int | None = None
     last = {role: 0 for role in roles}
     bridge = CvBridge()
 
@@ -208,6 +232,14 @@ def main():
                                          qos_profile_sensor_data)
             node.create_subscription(CameraInfo, f"{ns}/color/camera_info",
                                      lambda msg, r=role: info.update({r: msg}), qos_profile_sensor_data)
+        def _on_js(msg):
+            nonlocal latest_joints, latest_joints_stamp_ns
+            pos = dict(zip(msg.name, msg.position))
+            names = [f"joint{i}" for i in range(1, 7)]
+            if all(n in pos for n in names):
+                latest_joints = [float(pos[n]) for n in names]
+                latest_joints_stamp_ns = int(msg.header.stamp.sec) * 1_000_000_000 + int(msg.header.stamp.nanosec)
+        node.create_subscription(JointState, "/joint_states", _on_js, 10)
 
         deadline = time.monotonic() + 22
         while time.monotonic() < deadline and (len(info) < len(roles) or min(map(len, samples.values())) < 7):
@@ -226,7 +258,7 @@ def main():
                 if not optical or any(rgb.shape[:2] != (camera.height, camera.width) for rgb, _ in samples[role]):
                     raise RuntimeError("CameraInfo frame or image size does not match RGB-D")
                 tr = buffer.lookup_transform(optical, link, Time()).transform
-                seed = np.asarray(seeds[role].get("board_top_from_optical", seeds[role]["board_from_optical"])) if role in seeds else None
+                seed = orientation_seed(reference, role)
                 diagnostic, board_from_link = fit(
                     role, samples[role], model, seed, matrix(tr), out, grid, role in args.flip,
                     board_thickness_m=board_thickness_m,
@@ -243,6 +275,10 @@ def main():
             and (item.get("seed_rotation_deg") is None or item["seed_rotation_deg"] < SEED_MAX_ROTATION_DEG)
             for item in result["diagnostics"].values()
         )
+        if latest_joints is not None:
+            result["joint_names"] = [f"joint{i}" for i in range(1, 7)]
+            result["joint_positions"] = latest_joints
+            result["joint_stamp_ns"] = latest_joints_stamp_ns
         result["passed_stationary_smoke_gate"] = qualified
         (out / "current_board_tf.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result["diagnostics"], indent=2), flush=True)

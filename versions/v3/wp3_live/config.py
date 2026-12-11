@@ -21,6 +21,10 @@ class BlockSpec:
     min_fill: float = 0.58
     square_symmetry: bool = False
     layers: int = 18
+    # V3.3 (F5 fix): pick fitted yaw by smallest robust 4-96% footprint instead of nominal size error.
+    yaw_min_area: bool = True
+    # V3.4 research toggle: bounded GNC-GM + Huber-IRLS cuboid top refinement (opt-in for A/B ablation).
+    enable_gnc_irls_fit: bool = False
 
     @property
     def major_m(self) -> float:
@@ -146,6 +150,11 @@ class RuntimeConfig:
     calib_epoch: str = "unverified"
     extra_roi_crop_frac: tuple[float, float, float, float] | None = None
     enable_temporal_skip: bool = False
+    # V3.4 research upgrades (all default False for V3.3 parity; toggle independently for A/B ablation).
+    enable_oblique_bias_comp: bool = False
+    enable_gnc_irls_fit: bool = False
+    enable_evidential_free_space: bool = False
+    enable_lie_kf: bool = False
     temporal_skip_max_frames: int = 8
     temporal_skip_depth_tol_m: float = 0.0035
     enable_partition_warm_start: bool = True

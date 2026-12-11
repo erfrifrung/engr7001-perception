@@ -35,6 +35,11 @@ def fast_median_1d(arr: np.ndarray) -> float:
     """Fast 1D median using O(n) np.partition without numpy._ureduce overhead."""
     a = np.asarray(arr, dtype=np.float32).ravel()
     n = a.size
+    if n > 3:
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        if _pk is not None:
+            return _pk.median_f32(a)
     if n == 0:
         return float("nan")
     if n == 1:
@@ -65,6 +70,11 @@ def fast_percentiles_2col(
     if n == 1:
         v = a[0].copy()
         return v, v.copy()
+    if a.ndim == 2 and a.shape[1] == 2:
+        from .cpp_policy import policy_kernels
+        _pk = policy_kernels()
+        if _pk is not None:
+            return _pk.percentiles_2col(a, float(q_lo), float(q_hi))
     idx_lo = (q_lo / 100.0) * (n - 1)
     idx_hi = (q_hi / 100.0) * (n - 1)
     lo_f = int(math.floor(idx_lo))
@@ -232,6 +242,11 @@ def bilinear_sample_fast(
 
 
 def _heightmap_max_z_py(flat: np.ndarray, z: np.ndarray, h_flat: np.ndarray, counts_flat: np.ndarray) -> None:
+    from .cpp_bridge import get_cpp_core
+    _cpp = get_cpp_core()
+    if _cpp is not None and h_flat.dtype == np.float32 and counts_flat.dtype == np.int32 and h_flat.flags.c_contiguous and counts_flat.flags.c_contiguous:
+        _cpp.heightmap_max_z_cpp(flat, z, h_flat, counts_flat)
+        return
     h_flat.fill(-np.inf)
     counts_flat.fill(0)
     np.maximum.at(h_flat, flat, z)

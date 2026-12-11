@@ -1,0 +1,28 @@
+{
+  "wooden_cubes_live": {
+    "frames": 60,
+    "max_tracks": 6,
+    "py_p50_ms": 102.56,
+    "py_p95_ms": 259.91,
+    "cpp_p50_ms": 67.26,
+    "cpp_p95_ms": 257.47,
+    "speedup_x": 1.52,
+    "mismatched_decisions": 0,
+    "max_xy_mm": 0.0,
+    "max_z_mm": 0.0,
+    "max_yaw_deg": 0.0
+  },
+  "printed_jenga": {
+    "frames": 60,
+    "max_tracks": 3,
+    "py_p50_ms": 57.74,
+    "py_p95_ms": 106.65,
+    "cpp_p50_ms": 46.26,
+    "cpp_p95_ms": 93.54,
+    "speedup_x": 1.25,
+    "mismatched_decisions": 0,
+    "max_xy_mm": 0.0,
+    "max_z_mm": 0.0,
+    "max_yaw_deg": 0.0
+  }
+}

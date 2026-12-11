@@ -1,0 +1,75 @@
+{
+  "bag": "raw_20261202_201409_0.db3",
+  "calibration": "wp3_board_20261201_131549",
+  "window_s": 10.0,
+  "raw_pairs": {
+    "wrist": 111,
+    "tripod": 108,
+    "third": 96
+  },
+  "synced_3cam_sets": 90,
+  "skew_tripod_p50_ms": 19.76,
+  "skew_third_p50_ms": 31.57,
+  "elapsed_s": 171.72,
+  "profiles": {
+    "printed_jenga": {
+      "frames_replayed": 80,
+      "crashes": 0,
+      "statuses": {
+        "ok": 80
+      },
+      "fallbacks": {
+        "dual_view": 80
+      },
+      "epoch_ms_p50": 34.86,
+      "epoch_ms_p95": 57.29,
+      "plane_dist_mm_p50": null,
+      "plane_dist_mm_max": null,
+      "cross_view_disagreement_p50_mm": null,
+      "cross_view_disagreement_p95_mm": null,
+      "poses_per_frame_median": 0.0,
+      "active_tracks_median": 0.0,
+      "total_unique_track_ids": 0,
+      "persistent_track_jitter": {}
+    },
+    "wooden_cubes_live": {
+      "frames_replayed": 80,
+      "crashes": 0,
+      "statuses": {
+        "ok": 80
+      },
+      "fallbacks": {
+        "dual_view": 80
+      },
+      "epoch_ms_p50": 33.56,
+      "epoch_ms_p95": 94.95,
+      "plane_dist_mm_p50": null,
+      "plane_dist_mm_max": null,
+      "cross_view_disagreement_p50_mm": 87.26,
+      "cross_view_disagreement_p95_mm": 231.98,
+      "poses_per_frame_median": 2.0,
+      "active_tracks_median": 2.0,
+      "total_unique_track_ids": 6,
+      "persistent_track_jitter": {
+        "1": {
+          "frames": 46,
+          "sigma_xy_mm": 0.15,
+          "sigma_z_mm": 0.047,
+          "sigma_yaw_deg": 0.697
+        },
+        "2": {
+          "frames": 46,
+          "sigma_xy_mm": 0.113,
+          "sigma_z_mm": 0.062,
+          "sigma_yaw_deg": 0.004
+        },
+        "3": {
+          "frames": 59,
+          "sigma_xy_mm": 2.528,
+          "sigma_z_mm": 0.242,
+          "sigma_yaw_deg": 4.102
+        }
+      }
+    }
+  }
+}
