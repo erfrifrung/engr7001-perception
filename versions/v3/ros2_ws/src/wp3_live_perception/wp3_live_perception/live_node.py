@@ -6,6 +6,8 @@ import gc
 from dataclasses import replace
 import hashlib
 import json
+import gc as _gc
+import time as _time
 import os
 from pathlib import Path
 import sys
@@ -391,6 +393,24 @@ class WP3LivePerceptionNode(Node):
         self.pub_health = self.create_publisher(String, "/wp3_live/health", 10)
         self.pub_detections = self.create_publisher(Detection3DArray, "/wp3_live/detections3d", 10)
         self.pub_markers = self.create_publisher(MarkerArray, "/wp3_live/markers", 10)
+        # 10 Dec lab profiling (opt-in levers via env; defaults keep the original behaviour)
+        self.pub_tick_profile = self.create_publisher(String, "/wp3_live/tick_profile", 10)
+        self._tick_profile_pending = None
+        self._last_tick_start_ns = None
+        self._gc_pause_ns = 0
+        self._gc_t0 = 0
+        def _gc_cb(phase, info):
+            if phase == "start":
+                self._gc_t0 = _time.perf_counter_ns()
+            else:
+                self._gc_pause_ns += _time.perf_counter_ns() - self._gc_t0
+        _gc.callbacks.append(_gc_cb)
+        self._lever_skip_unsub = os.environ.get("WP3_SKIP_UNSUBSCRIBED_MARKERS", "0") == "1"
+        if os.environ.get("WP3_GC_FREEZE", "0") == "1":
+            _gc.collect()
+            _gc.freeze()
+            _gc.set_threshold(50000, 50, 100)
+            self.get_logger().warn("[lever B] gc.freeze() + gen0 threshold 50000")
         self.pub_overlay = self.create_publisher(Image, "/wp3_live/overlay", 1)
         self.pub_stitched = self.create_publisher(UInt8MultiArray, "/wp3_live/stitched_cloud_bin", 2)
         self.pub_gpu_dets = self.create_publisher(String, "/wp3_live/gpu_detections", 5)
@@ -874,14 +894,41 @@ class WP3LivePerceptionNode(Node):
     def _tick(self) -> None:
         if not self._tick_lock.acquire(blocking=False):
             return
+        _t_enter = _time.perf_counter_ns()
         try:
             self._tick_impl()
         finally:
             self._tick_lock.release()
+            pend, self._tick_profile_pending = self._tick_profile_pending, None
+            if pend is not None:
+                try:
+                    epoch_id, now_ns, tp, gc_before, sels = pend
+                    t_end = _time.perf_counter_ns()
+                    stages = {tp[i][0]: round((tp[i][1] - tp[i - 1][1]) / 1e6, 3) for i in range(1, len(tp))}
+                    stages["overlay_and_rest"] = round((t_end - tp[-1][1]) / 1e6, 3)
+                    period = None if self._last_tick_start_ns is None else round((_t_enter - self._last_tick_start_ns) / 1e6, 3)
+                    self._last_tick_start_ns = _t_enter
+                    frames = {}
+                    for role, sel in zip(("wrist", "side", "third"), sels):
+                        if sel is not None:
+                            frames[role] = {"h_rgb": int(sel.get("h_rgb", 0) or 0), "rx_rgb_ns": int(sel.get("rx_rgb_ns", 0) or 0),
+                                            "h_dep": int(sel.get("h_dep", 0) or 0), "rx_dep_ns": int(sel.get("rx_dep_ns", 0) or 0)}
+                    self.pub_tick_profile.publish(String(data=json.dumps({
+                        "epoch_id": epoch_id, "tick_start_ros_ns": now_ns, "tick_total_ms": round((t_end - tp[0][1]) / 1e6, 3),
+                        "tick_period_ms": period, "stages_ms": stages,
+                        "gc_pause_ms": round((self._gc_pause_ns - gc_before) / 1e6, 3), "frames": frames,
+                    })))
+                except Exception as exc:  # noqa: BLE001  profiling must never break the tick
+                    self.get_logger().warn(f"tick profile failed: {exc}", throttle_duration_sec=10.0)
+            else:
+                self._last_tick_start_ns = _t_enter
 
     def _tick_impl(self) -> None:
+        _tp = [("start", _time.perf_counter_ns())]
+        _gc_before = getattr(self, "_gc_pause_ns", 0)
         if self._use_cpp_ingest:
             self._drain_shm_aux()
+        _tp.append(("drain_aux", _time.perf_counter_ns()))
         now_ns = self.get_clock().now().nanoseconds
         now_s = now_ns * 1e-9
         wrist_sel, wrist_h = self._select_pair("wrist", now_s)
@@ -911,6 +958,7 @@ class WP3LivePerceptionNode(Node):
         ):
             # Skip redundant compute only while frame stamps AND health state remain unchanged (< 0.25 s heartbeat)
             return
+        _tp.append(("select_pairs", _time.perf_counter_ns()))
         self._last_processed_pair = pair_sig
         self._last_health_sig = health_sig
         self._last_pub_wall_s = now_s
@@ -918,6 +966,7 @@ class WP3LivePerceptionNode(Node):
         wrist_vi = self._decode_view(wrist_sel)
         side_vi = self._decode_view(side_sel)
         third_vi = self._decode_view(third_sel)
+        _tp.append(("decode_views", _time.perf_counter_ns()))
         with self._stitch_state_lock:
             self._last_sels = {"wrist": wrist_sel, "side": side_sel, "third": third_sel}
 
@@ -931,6 +980,7 @@ class WP3LivePerceptionNode(Node):
                 gray_w = cv2.cvtColor(wrist_vi.rgb_img, cv2.COLOR_RGB2GRAY)
             dwell = self.dwell_gate.evaluate(wrist_vi.stamp_ns * 1e-9, gray_w)
 
+        _tp.append(("dwell", _time.perf_counter_ns()))
         ext_masks = None
         if self._mask_worker is not None:
             m_res = self._mask_worker.poll_matching(self._epoch_id, self.cfg.calib_epoch, "global")
@@ -948,6 +998,7 @@ class WP3LivePerceptionNode(Node):
             if self.cfg.enable_robot_self_filter
             else None
         )
+        _tp.append(("robot_links_tf", _time.perf_counter_ns()))
         # V3.2 (fault #10): a camera whose depth image disagrees with its calibration is not fused.
         calib_rejected: list[str] = []
         if self.calibration_check:
@@ -965,6 +1016,7 @@ class WP3LivePerceptionNode(Node):
             wrist_vi = None if "wrist" in calib_rejected else wrist_vi
             side_vi = None if "side" in calib_rejected else side_vi
             third_vi = None if "third" in calib_rejected else third_vi
+        _tp.append(("calib_check", _time.perf_counter_ns()))
         epoch = run_perception_epoch(
             wrist=wrist_vi,
             side=side_vi,
@@ -977,6 +1029,7 @@ class WP3LivePerceptionNode(Node):
             temporal_cache=self.temporal_cache,
             third=third_vi,
         )
+        _tp.append(("policy", _time.perf_counter_ns()))
         if calib_rejected:
             epoch.evidence_log["calibration_rejected"] = list(calib_rejected)
             if epoch.status == "no_valid_stream":
@@ -997,6 +1050,7 @@ class WP3LivePerceptionNode(Node):
             free_space=epoch.free_space,
         )
 
+        _tp.append(("mask_submit_tracker", _time.perf_counter_ns()))
         if self.third_ns:
             cam_health["third"]["cut_status"] = epoch.evidence_log.get("third_cut_status", "unavailable")
             cam_health["third"]["cut_verdicts"] = epoch.evidence_log.get("third_cut_verdicts", {})
@@ -1065,6 +1119,7 @@ class WP3LivePerceptionNode(Node):
                     self._last_gpu_telemetry["boundary_backend"] = bnd_res.get("backend", "none")
                     self.pub_boundaries.publish(String(data=json.dumps(bnd_res)))
 
+        _tp.append(("stitch_advisory", _time.perf_counter_ns()))
         # V3.1: stamp publication after compute, so publish - observation shows the real processing delay
         # (tick start is kept separately as tick_start_ns in the health message).
         publish_ns = self.get_clock().now().nanoseconds
@@ -1096,9 +1151,13 @@ class WP3LivePerceptionNode(Node):
             },
         })))
 
+        _tp.append(("json_scene_health_publish", _time.perf_counter_ns()))
         header = Header(frame_id=self.cfg.frame_id, stamp=self.get_clock().now().to_msg())
         self._publish_detections(header, tracks)
+        _tp.append(("detections_publish", _time.perf_counter_ns()))
         self._publish_markers(header, tracks, epoch)
+        _tp.append(("markers_publish", _time.perf_counter_ns()))
+        self._tick_profile_pending = (self._epoch_id, now_ns, _tp, _gc_before, sels)
 
         if self.pub_overlay_flag:
             need_save = self._io_writer is not None and self.save_dir is not None and (self._epoch_id % 15 == 1 or self._epoch_id <= 3)
@@ -1136,6 +1195,8 @@ class WP3LivePerceptionNode(Node):
         self._last_tick_end_ns = self.get_clock().now().nanoseconds
 
     def _publish_detections(self, header: Header, tracks) -> None:
+        if self._lever_skip_unsub and self.pub_detections.get_subscription_count() == 0:
+            return
         arr = Detection3DArray(header=header)
         for tr in tracks:
             if tr.state not in ("MEASURED", "DISPLACED"):
@@ -1157,6 +1218,8 @@ class WP3LivePerceptionNode(Node):
         self.pub_detections.publish(arr)
 
     def _publish_markers(self, header: Header, tracks, epoch) -> None:
+        if self._lever_skip_unsub and self.pub_markers.get_subscription_count() == 0:
+            return
         arr = MarkerArray()
         clr = Marker(header=header, action=Marker.DELETEALL)
         arr.markers.append(clr)
