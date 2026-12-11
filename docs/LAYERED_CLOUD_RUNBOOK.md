@@ -26,3 +26,11 @@ The starting profile uses stride 3, 3 mm workspace voxels, 8 mm context voxels, 
 - The workspace is rebuilt from each selected set. The cached context is a coarse snapshot outside the workspace. Both fixed views are required to refresh it in a three-view setup. A changed pose calibration epoch or rejected camera set clears it, and it expires after three seconds without a refresh by default. A short occlusion hides geometry in the live cloud until that geometry is visible again.
 - Compare with the original stitcher using the same capture settings, scene, wrist mode and GUI load. Score cloud p95 gap, p95 age of the oldest contributing frame, full-view coverage, pose p95 and point counts. Use a block removal and a short occlusion to check visibility behaviour.
 - For the v2/v3 comparison, keep stride 3 and the point budgets fixed first. Use `background_refreshed` to split stitch timing between background refreshes and live-only frames. Then test stride 4 as a separate quality/rate trade-off. A smaller point budget helps readback and publication when the budget is reached; it does not remove the upstream voxel fusion work.
+
+## 11 Dec: camera readiness without ROS
+
+`python3 versions/v3/tools/check_ingest.py --wait 20` reads the C++ ingest's shared memory and prints, per camera,
+READY or MISSING with a reason (`no_frames_received`, `stream_stalled`, `frames_dropped_oversize`,
+`waiting_camera_info`), frame ages and receive counters. Exit code 0 = all listed views ready, 1 = not ready,
+2 = ingest not running. The same per-camera block is now in `/wp3_live/health` under `tier_c.cpp_ingest.views`,
+and `/wp3_live/ingest_health` carries `missing`, `rgb_rx`/`depth_rx`, ages, `dropped_oversize` and `bad_encoding`.

@@ -133,7 +133,9 @@ class LayeredCloudNode(Node):
         self._pub_cloud = self.create_publisher(UInt8MultiArray, options['cloud_topic'], display_qos)
         self._pub_metrics = self.create_publisher(String, '/wp3_live/layered_cloud_metrics', 20)
         self._render_group = MutuallyExclusiveCallbackGroup()
-        self.create_timer(1.0 / options['poll_hz'], self._render_latest, callback_group=self._render_group)
+        self._render_guard = os.environ.get('WP3_TICK_GUARD', '1').strip().lower() not in ('0', 'false', 'off', 'no')
+        self._render_errors_in_row = 0
+        self.create_timer(1.0 / options['poll_hz'], self._render_guarded, callback_group=self._render_group)
         self.get_logger().info(f'Layered cloud: {stitcher.backend}, stride={stitcher.stride}, '
                                f'ROI voxel={stitcher.voxel_roi_m * 1000:g} mm, '
                                f'context voxel={stitcher.voxel_env_m * 1000:g} mm, one compute callback')
@@ -281,6 +283,26 @@ class LayeredCloudNode(Node):
         self._last_depth_by_role.clear()
         self._owned_pixels.clear()
         self._last_anchor = 0
+
+    def _render_guarded(self) -> None:
+        """11 Dec: an exception in the timer callback used to end executor.spin() and the cloud process with it
+        (a GPU error, a frame changing size). Now that render is skipped and reported ('render_error'); 200 in a
+        row (about 2 s at 120 Hz) still stops the process. WP3_TICK_GUARD=0 restores the old behaviour."""
+        try:
+            self._render_latest()
+            self._render_errors_in_row = 0
+        except Exception as exc:  # noqa: BLE001
+            if not self._render_guard:
+                raise
+            self._render_errors_in_row += 1
+            self.get_logger().error(f'cloud render failed ({self._render_errors_in_row} in a row): {exc!r}',
+                                    throttle_duration_sec=2.0)
+            try:
+                self._report('render_error', error=repr(exc)[:200], in_row=self._render_errors_in_row)
+            except Exception:  # noqa: BLE001
+                pass
+            if self._render_errors_in_row >= 200:
+                raise
 
     def _render_latest(self) -> None:
         started = perf_counter_ns()

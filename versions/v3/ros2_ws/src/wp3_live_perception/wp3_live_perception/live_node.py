@@ -363,6 +363,13 @@ class WP3LivePerceptionNode(Node):
         self._sensor_cb_group = ReentrantCallbackGroup()
         self._tick_cb_group = MutuallyExclusiveCallbackGroup()
         self._tick_lock = threading.Lock()
+        self._tick_guard = os.environ.get("WP3_TICK_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
+        try:
+            self._tick_guard_max = max(1, int(os.environ.get("WP3_TICK_GUARD_MAX", "50")))
+        except ValueError:
+            self._tick_guard_max = 50
+        self._tick_errors_in_row = 0
+        self._tick_errors_total = 0
         self._finish_lock = threading.Lock()          # tracker + publish; shared with the Lever 5 collector
 
         # Lever 3: pin the node (and every thread it has started so far) before the heavy workers start
@@ -591,13 +598,16 @@ class WP3LivePerceptionNode(Node):
         """Event-driven sub-ms watcher waking _tick via GuardCondition when wp3_cpp_ingest publishes new frames."""
         while not self._shm_stop.is_set():
             client = self._shm_client
-            if client is not None and client.is_connected:
-                gseq = client.global_frame_seq()
-                if gseq != self._shm_last_global_seq:
-                    self._shm_last_global_seq = gseq
-                    now_ns = time.monotonic_ns()
-                    if (now_ns - self._last_tick_end_ns) >= self._min_trigger_gap_ns and self._pair_gc is not None:
-                        self._pair_gc.trigger()
+            try:
+                if client is not None and client.is_connected:
+                    gseq = client.global_frame_seq()
+                    if gseq != self._shm_last_global_seq:
+                        self._shm_last_global_seq = gseq
+                        now_ns = time.monotonic_ns()
+                        if (now_ns - self._last_tick_end_ns) >= self._min_trigger_gap_ns and self._pair_gc is not None:
+                            self._pair_gc.trigger()
+            except Exception:  # noqa: BLE001 - 11 Dec: an ingest restart must not kill the wake-up thread for good
+                self._shm_stop.wait(0.05)
             self._shm_stop.wait(0.0005)
 
     def _drain_shm_aux(self) -> None:
@@ -693,6 +703,26 @@ class WP3LivePerceptionNode(Node):
             "ingest": "cpp_shm",
         }
 
+    def _cpp_ingest_health(self) -> dict[str, Any]:
+        """/wp3_live/health ``cpp_ingest`` block. 11 Dec: adds per-camera ``views`` (ready, missing, reason, frame
+        ages, receive counters) read from shared memory, so a camera the ingest never received (the tripod at
+        start-up) shows up in the health topic with a reason. Diagnostic only; never fails the tick."""
+        client = self._shm_client
+        if client is None:
+            return {"connected": False, "enabled": False}
+        try:
+            tel = dict(client.check_health()[1])
+        except Exception as exc:  # noqa: BLE001
+            return {"connected": False, "error": repr(exc)}
+        if tel.get("connected"):
+            try:
+                roles = ["wrist", "side"] + (["third"] if self.third_ns else [])
+                tel["views"] = {r: client.view_status(r) for r in roles}
+                tel["all_views_ready"] = all(v.get("ready") for v in tel["views"].values())
+            except Exception as exc:  # noqa: BLE001 - health must never take the node down
+                tel["views_error"] = repr(exc)
+        return tel
+
     def _cross_view_max_back_ns(self) -> int:
         # Cross-view pairing may pick an older complete pair only within the cross-view skew budget.
         return int(self.cfg.thresholds.max_cross_view_skew_s * 1e9)
@@ -707,9 +737,6 @@ class WP3LivePerceptionNode(Node):
         """
         if self._use_cpp_ingest:
             return self._select_pair_shm(role, now_s, target_stamp_ns)
-        if self._use_cpp_ingest:
-            sel_new, _ = self._select_pair_shm(role, self._now_s())
-            return sel_new if sel_new is not None else base
         with self._latest_lock:
             buf = self._latest[role]
             rgb, depth, cinfo = buf["rgb"], buf["depth"], buf["cinfo"]
@@ -907,6 +934,26 @@ class WP3LivePerceptionNode(Node):
             return
         try:
             self._tick_impl()
+            self._tick_errors_in_row = 0
+        except Exception as exc:  # noqa: BLE001
+            # 11 Dec: an exception in a timer callback propagates out of executor.spin() and kills the whole node
+            # (one bad frame, a camera changing resolution mid-run, an ingest restart race). Now the tick is
+            # skipped (nothing is published for it, exactly as if the frame never came) and logged; after
+            # WP3_TICK_GUARD_MAX consecutive failures it re-raises, so a permanent fault still stops the node
+            # as before. WP3_TICK_GUARD=0 restores the old crash-on-first-error behaviour.
+            if not self._tick_guard:
+                raise
+            self._tick_errors_in_row = getattr(self, "_tick_errors_in_row", 0) + 1
+            self._tick_errors_total = getattr(self, "_tick_errors_total", 0) + 1
+            self._last_gpu_telemetry["tick_errors"] = {"total": self._tick_errors_total,
+                                                       "in_row": self._tick_errors_in_row, "last": repr(exc)[:200]}
+            self.get_logger().error(
+                f"tick failed ({self._tick_errors_in_row} in a row, {self._tick_errors_total} total): {exc!r}",
+                throttle_duration_sec=2.0,
+            )
+            if self._tick_errors_in_row >= self._tick_guard_max:
+                self.get_logger().fatal(f"{self._tick_errors_in_row} consecutive tick failures; stopping the node")
+                raise
         finally:
             self._tick_lock.release()
 
@@ -1179,7 +1226,7 @@ class WP3LivePerceptionNode(Node):
             "gpu_telemetry": self._last_gpu_telemetry,
             "tier_c": {
                 "cpp_core": cpp_core_status(),
-                "cpp_ingest": (self._shm_client.check_health()[1] if self._shm_client is not None else {"connected": False, "enabled": False}),
+                "cpp_ingest": self._cpp_ingest_health(),
             },
         })))
 
