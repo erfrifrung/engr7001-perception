@@ -20,11 +20,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
@@ -34,6 +36,64 @@ namespace py = pybind11;
 
 namespace wp3ck {
 
+// Persistent worker pool: the stitcher calls parallel_for several times per frame, and creating threads each
+// time costs ~0.1 ms per call in a VM. Workers sleep on a condition variable between calls.
+class ThreadPool {
+ public:
+  static ThreadPool& get() {
+    static ThreadPool* p = new ThreadPool();   // never destroyed: workers may still be parked at exit
+    return *p;
+  }
+  void run(int n_tasks, int n_threads, const std::function<void(int)>& fn) {
+    std::lock_guard<std::mutex> call_lock(call_mu_);   // one parallel_for at a time
+    const int helpers = n_threads - 1;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      while (static_cast<int>(threads_.size()) < helpers) {
+        const int id = static_cast<int>(threads_.size());
+        threads_.emplace_back([this, id] { loop(id); });
+        threads_.back().detach();
+      }
+      fn_ = &fn;
+      n_tasks_ = n_tasks;
+      next_.store(0);
+      helpers_ = helpers;
+      pending_ = helpers;
+      ++gen_;
+    }
+    cv_.notify_all();
+    work();
+    std::unique_lock<std::mutex> lk(mu_);
+    done_cv_.wait(lk, [&] { return pending_ == 0; });
+    fn_ = nullptr;
+  }
+
+ private:
+  void work() {
+    for (int t = next_.fetch_add(1); t < n_tasks_; t = next_.fetch_add(1)) (*fn_)(t);
+  }
+  void loop(int id) {
+    uint64_t seen = 0;
+    std::unique_lock<std::mutex> lk(mu_);
+    for (;;) {
+      cv_.wait(lk, [&] { return gen_ != seen; });
+      seen = gen_;
+      if (id >= helpers_) continue;
+      lk.unlock();
+      work();
+      lk.lock();
+      if (--pending_ == 0) done_cv_.notify_one();
+    }
+  }
+  std::mutex call_mu_, mu_;
+  std::condition_variable cv_, done_cv_;
+  std::vector<std::thread> threads_;
+  const std::function<void(int)>* fn_ = nullptr;
+  int n_tasks_ = 0, helpers_ = 0, pending_ = 0;
+  uint64_t gen_ = 0;
+  std::atomic<int> next_{0};
+};
+
 template <typename F>
 void parallel_for(int n_tasks, int n_threads, F&& fn) {
   n_threads = std::max(1, std::min(n_threads, n_tasks));
@@ -41,15 +101,8 @@ void parallel_for(int n_tasks, int n_threads, F&& fn) {
     for (int t = 0; t < n_tasks; ++t) fn(t);
     return;
   }
-  std::atomic<int> next{0};
-  std::vector<std::thread> pool;
-  pool.reserve(n_threads - 1);
-  auto worker = [&]() {
-    for (int t = next.fetch_add(1); t < n_tasks; t = next.fetch_add(1)) fn(t);
-  };
-  for (int i = 0; i < n_threads - 1; ++i) pool.emplace_back(worker);
-  worker();
-  for (auto& th : pool) th.join();
+  const std::function<void(int)> f = std::forward<F>(fn);
+  ThreadPool::get().run(n_tasks, n_threads, f);
 }
 
 // 3-term dot product evaluated in the same order as the machine's BLAS kernel (probed in Python, see
@@ -88,83 +141,246 @@ struct View {
 
 struct Capsule { float a[3], ab[3]; float ab_len2; float r2; bool point; float lo[3], hi[3]; };
 
-// One band of subsampled rows [r0, r1) of a view (MultiViewEnvironmentStitcher._extract_view). Rows i-1, i, i+1
-// of depth and camera-frame points are kept in rolling buffers, so each pixel's point is computed once (the same
-// float32 ray * depth products as NumPy's pts_cam = r_sub * d_m[:, :, None]).
-void extract_band(const View& v, int s, int r0, int r1, const float bmin[3], const float bmax[3], int gemm_code,
-                  Pts& out) {
-  const int h = (v.H + s - 1) / s, w = (v.W + s - 1) / s;
-  if (h < 3 || w < 3) return;    // NumPy: no inner pixels -> the edge mask is all False
-  const int i0 = std::max(1, r0), i1 = std::min(h - 1, r1);
-  if (i0 >= i1) return;
-  std::vector<float> Dbuf(3 * static_cast<size_t>(w)), Pbuf(9 * static_cast<size_t>(w));
-  float* D[3] = {Dbuf.data(), Dbuf.data() + w, Dbuf.data() + 2 * w};
-  float* Pr[3] = {Pbuf.data(), Pbuf.data() + 3 * w, Pbuf.data() + 6 * w};
-  auto load = [&](int i, float* Dr, float* Pp) {
-    const size_t base = static_cast<size_t>(i) * s * v.W;
-    for (int j = 0; j < w; ++j) {
-      const size_t pix = base + static_cast<size_t>(j) * s;
-      const float d = v.depth_f ? v.depth_f[pix] : static_cast<float>(v.depth[pix]) * v.scale;
-      Dr[j] = d;
-      const float* ray = v.rays + pix * 3;
-      Pp[3 * j] = ray[0] * d; Pp[3 * j + 1] = ray[1] * d; Pp[3 * j + 2] = ray[2] * d;
-    }
-  };
-  load(i0 - 1, D[0], Pr[0]);
-  load(i0, D[1], Pr[1]);
-  const size_t cap = static_cast<size_t>(i1 - i0) * static_cast<size_t>(w);
-  out.x.resize(cap); out.y.resize(cap); out.z.resize(cap); out.nx.resize(cap); out.ny.resize(cap); out.nz.resize(cap);
-  out.w.resize(cap); out.r.resize(cap); out.g.resize(cap); out.b.resize(cap);
+struct Prod { float w, x, y, z, r, g, b, nx, ny, nz; };   // float32 weighted products, as NumPy forms them
+
+// One voxel tier's output of one band task: keys and products in input order.
+struct TierBuf {
+  std::vector<int64_t> key;
+  std::vector<Prod> prod;
   size_t n = 0;
-  const float jump = 0.018f;
-  const float* R = v.R;
-  for (int i = i0; i < i1; ++i) {
-    load(i + 1, D[2], Pr[2]);
-    const float* Du = D[0]; const float* Dc = D[1]; const float* Dd = D[2];
-    const float* Pu = Pr[0]; const float* Pc = Pr[1]; const float* Pd = Pr[2];
-    const uint8_t* crow = v.rgb + static_cast<size_t>(i) * s * v.W * 3;
-    for (int j = 1; j < w - 1; ++j) {
-      const float c = Dc[j];
-      if (!(c > 0.14f && c < 1.85f && std::isfinite(c))) continue;
-      float md = std::fabs(c - Du[j]);
-      md = std::max(md, std::fabs(c - Dd[j]));
-      md = std::max(md, std::fabs(c - Dc[j - 1]));
-      md = std::max(md, std::fabs(c - Dc[j + 1]));
-      if (!(md < jump)) continue;
-      const float* pc = Pc + 3 * j;
-      const float dx0 = Pc[3 * j + 3] - Pc[3 * j - 3], dx1 = Pc[3 * j + 4] - Pc[3 * j - 2], dx2 = Pc[3 * j + 5] - Pc[3 * j - 1];
-      const float dy0 = Pd[3 * j] - Pu[3 * j], dy1 = Pd[3 * j + 1] - Pu[3 * j + 1], dy2 = Pd[3 * j + 2] - Pu[3 * j + 2];
-      float c0 = dy1 * dx2 - dy2 * dx1;
-      float c1 = dy2 * dx0 - dy0 * dx2;
-      float c2 = dy0 * dx1 - dy1 * dx0;
-      const float nrm = std::sqrt((c0 * c0 + c1 * c1) + c2 * c2) + 1e-6f;
-      c0 /= nrm; c1 /= nrm; c2 /= nrm;
-      if (c2 > 0.0f) { c0 = -c0; c1 = -c1; c2 = -c2; }
-      const float cosv = std::min(1.0f, std::max(0.0f, -c2));
-      if (!(cosv > 0.25f)) continue;
-      // p_c @ R.T + t, n_c @ R.T (float32 matmul in the BLAS kernel's order)
-      const float qx = dot3(pc, R, gemm_code) + v.t[0];
-      const float qy = dot3(pc, R + 3, gemm_code) + v.t[1];
-      const float qz = dot3(pc, R + 6, gemm_code) + v.t[2];
-      if (!(qx >= bmin[0] && qx <= bmax[0] && qy >= bmin[1] && qy <= bmax[1] && qz >= bmin[2] && qz <= bmax[2])) continue;
-      const float cn[3] = {c0, c1, c2};
-      out.x[n] = qx; out.y[n] = qy; out.z[n] = qz;
-      out.nx[n] = dot3(cn, R, gemm_code); out.ny[n] = dot3(cn, R + 3, gemm_code); out.nz[n] = dot3(cn, R + 6, gemm_code);
-      out.w[n] = cosv * std::sqrt(cosv);
-      const uint8_t* col = crow + static_cast<size_t>(j) * s * 3;
-      out.r[n] = col[0]; out.g[n] = col[1]; out.b[n] = col[2];
-      ++n;
-    }
-    std::swap(D[0], D[1]); std::swap(D[1], D[2]);
-    std::swap(Pr[0], Pr[1]); std::swap(Pr[1], Pr[2]);
+  int64_t lo = std::numeric_limits<int64_t>::max(), hi = std::numeric_limits<int64_t>::min();
+  void reset(size_t cap) {
+    if (key.size() < cap) { key.resize(cap); prod.resize(cap); }   // grows once, then reused frame to frame
+    n = 0;
+    lo = std::numeric_limits<int64_t>::max(); hi = std::numeric_limits<int64_t>::min();
   }
-  out.x.resize(n); out.y.resize(n); out.z.resize(n); out.nx.resize(n); out.ny.resize(n); out.nz.resize(n);
-  out.w.resize(n); out.r.resize(n); out.g.resize(n); out.b.resize(n);
+};
+struct TaskBuf { TierBuf ws, bg; size_t extracted = 0, masked = 0; };
+
+struct FuseParams {
+  const float* ebmin; const float* ebmax;     // extraction bounds
+  const float* bmin;                          // voxel grid origin (full bounds)
+  const float* rmin; const float* rmax;       // workspace ROI
+  const std::vector<Capsule>* caps;
+  float vox_ws, vox_bg;
+  bool include_background, split_normals;
+  int gemm_code, gemv_code;
+};
+
+inline bool capsule_masked(float px, float py, float pz, const std::vector<Capsule>& caps, int gemv_code) {
+  for (const Capsule& c : caps) {
+    if (px < c.lo[0] || px > c.hi[0] || py < c.lo[1] || py > c.hi[1] || pz < c.lo[2] || pz > c.hi[2]) continue;
+    float d2;
+    if (c.point) {
+      const float e0 = px - c.a[0], e1 = py - c.a[1], e2 = pz - c.a[2];
+      d2 = e0 * e0 + e1 * e1 + e2 * e2;
+    } else {
+      const float ap[3] = {px - c.a[0], py - c.a[1], pz - c.a[2]};
+      float tt = dot3(ap, c.ab, gemv_code) / c.ab_len2;      // (ap @ ab) / ab_len2
+      tt = std::min(1.0f, std::max(0.0f, tt));
+      const float e0 = px - (c.a[0] + tt * c.ab[0]);
+      const float e1 = py - (c.a[1] + tt * c.ab[1]);
+      const float e2 = pz - (c.a[2] + tt * c.ab[2]);
+      d2 = e0 * e0 + e1 * e1 + e2 * e2;
+    }
+    if (!(d2 > c.r2)) return true;
+  }
+  return false;
 }
 
-inline uint64_t mix64(uint64_t k) {
-  k ^= k >> 33; k *= 0xff51afd7ed558ccdULL; k ^= k >> 33; k *= 0xc4ceb9fe1a85ec53ULL; k ^= k >> 33;
-  return k;
+// voxel key of _voxel_fuse_tier: floor((p - bmin) / voxel) packed, optionally x6 for the dominant normal axis/sign
+inline int64_t voxel_key(float x, float y, float z, float nx, float ny, float nz, const float* bmin, float vox, bool split) {
+  const int64_t q0 = static_cast<int64_t>(std::floor((x - bmin[0]) / vox));
+  const int64_t q1 = static_cast<int64_t>(std::floor((y - bmin[1]) / vox));
+  const int64_t q2 = static_cast<int64_t>(std::floor((z - bmin[2]) / vox));
+  int64_t key = q0 * 1048576 + q1 * 1024 + q2;
+  if (split) {
+    const float a0 = std::fabs(nx), a1 = std::fabs(ny), a2 = std::fabs(nz);
+    int axis = 0; float best = a0;          // argmax: first maximum
+    if (a1 > best) { axis = 1; best = a1; }
+    if (a2 > best) { axis = 2; }
+    const float comp = axis == 0 ? nx : (axis == 1 ? ny : nz);
+    key = key * 6 + axis * 2 + (comp < 0.0f ? 1 : 0);
+  }
+  return key;
+}
+
+inline void push_tier(TierBuf& t, int64_t key, float x, float y, float z, float nx, float ny, float nz, float wc,
+                      uint8_t r, uint8_t g, uint8_t b) {
+  const float w = std::max(wc, 0.05f);
+  Prod& p = t.prod[t.n];
+  p.w = w; p.x = x * w; p.y = y * w; p.z = z * w;
+  p.r = static_cast<float>(r) * w; p.g = static_cast<float>(g) * w; p.b = static_cast<float>(b) * w;
+  p.nx = nx * w; p.ny = ny * w; p.nz = nz * w;
+  t.key[t.n++] = key;
+  t.lo = std::min(t.lo, key); t.hi = std::max(t.hi, key);
+}
+
+template <int CODE>
+inline float dot3c(float x0, float x1, float x2, float y0, float y1, float y2) {
+  const float x[3] = {x0, x1, x2}, y[3] = {y0, y1, y2};
+  if constexpr (CODE <= 0) {
+    return (x[0] * y[0] + x[1] * y[1]) + x[2] * y[2];
+  } else {
+    constexpr int pi = (CODE - 1) >> 1, v = (CODE - 1) & 1;
+    constexpr int i = kPerm[pi][0], j = kPerm[pi][1], k = kPerm[pi][2];
+    if constexpr (v == 0) return std::fma(x[k], y[k], std::fma(x[j], y[j], x[i] * y[i]));
+    else return std::fma(x[k], y[k], x[i] * y[i] + x[j] * y[j]);
+  }
+}
+
+// One band of subsampled rows [r0, r1) of a view, all per-point work in one pass:
+// MultiViewEnvironmentStitcher._extract_view (rows i-1, i, i+1 kept in rolling buffers, so each pixel's point is
+// computed once with the same float32 ray * depth products as NumPy), then the robot capsule mask, the
+// workspace/context split and the voxel key + weighted products of the tier the point goes to.
+// Each row runs in two loops: a branch-free one over all pixels (depth/edge tests, transform, normal; the
+// compiler vectorises it, and IEEE add/mul/div/sqrt/fma give the same bits in SIMD lanes), then a scalar one
+// over the accepted pixels only. GC is the BLAS dot-product order, fixed at compile time so the loop has no switch.
+// Loop 1 of extract_fuse_band_t: branch-free over one row (restrict parameters so GCC vectorises it).
+template <int GC>
+void row_geometry(int w, const float* __restrict Du, const float* __restrict Dc, const float* __restrict Dd,
+                  const float* __restrict Xu, const float* __restrict Xc, const float* __restrict Xd,
+                  const float* __restrict Yu, const float* __restrict Yc, const float* __restrict Yd,
+                  const float* __restrict Zu, const float* __restrict Zc, const float* __restrict Zd,
+                  const float* __restrict Rm, const float* __restrict tv, const float* __restrict bmin,
+                  const float* __restrict bmax, float* __restrict qx_, float* __restrict qy_, float* __restrict qz_,
+                  float* __restrict nx_, float* __restrict ny_, float* __restrict nz_, float* __restrict cv_,
+                  int32_t* __restrict ok_) {
+  const float jump = 0.018f;
+  const float R0 = Rm[0], R1 = Rm[1], R2 = Rm[2], R3 = Rm[3], R4 = Rm[4], R5 = Rm[5], R6 = Rm[6], R7 = Rm[7], R8 = Rm[8];
+  const float t0 = tv[0], t1 = tv[1], t2 = tv[2];
+  const float bx0 = bmin[0], by0 = bmin[1], bz0 = bmin[2];
+  const float bx1 = bmax[0], by1 = bmax[1], bz1 = bmax[2];
+  for (int j = 1; j < w - 1; ++j) {
+    const float c = Dc[j];
+    // the accept mask is built as int32 so every lane has one width (bool chains block GCC's vectoriser)
+    int32_t okm = (c > 0.14f) ? 1 : 0; okm &= (c < 1.85f) ? 1 : 0; okm &= (std::fabs(c) <= std::numeric_limits<float>::max()) ? 1 : 0;
+    float md = std::fabs(c - Du[j]);
+    float e = std::fabs(c - Dd[j]); md = md < e ? e : md;       // std::max(md, e)
+    e = std::fabs(c - Dc[j - 1]); md = md < e ? e : md;
+    e = std::fabs(c - Dc[j + 1]); md = md < e ? e : md;
+    const float px = Xc[j], py = Yc[j], pz = Zc[j];
+    const float qx = dot3c<GC>(px, py, pz, R0, R1, R2) + t0;
+    const float qy = dot3c<GC>(px, py, pz, R3, R4, R5) + t1;
+    const float qz = dot3c<GC>(px, py, pz, R6, R7, R8) + t2;
+    okm &= (qx >= bx0) ? 1 : 0; okm &= (qx <= bx1) ? 1 : 0; okm &= (qy >= by0) ? 1 : 0;
+    okm &= (qy <= by1) ? 1 : 0; okm &= (qz >= bz0) ? 1 : 0; okm &= (qz <= bz1) ? 1 : 0;
+    const float dx0 = Xc[j + 1] - Xc[j - 1], dx1 = Yc[j + 1] - Yc[j - 1], dx2 = Zc[j + 1] - Zc[j - 1];
+    const float dy0 = Xd[j] - Xu[j], dy1 = Yd[j] - Yu[j], dy2 = Zd[j] - Zu[j];
+    float c0 = dy1 * dx2 - dy2 * dx1;
+    float c1 = dy2 * dx0 - dy0 * dx2;
+    float c2 = dy0 * dx1 - dy1 * dx0;
+    const float nrm = std::sqrt((c0 * c0 + c1 * c1) + c2 * c2) + 1e-6f;
+    c0 = c0 / nrm; c1 = c1 / nrm; c2 = c2 / nrm;
+    const bool flip = c2 > 0.0f;
+    c0 = flip ? -c0 : c0; c1 = flip ? -c1 : c1; c2 = flip ? -c2 : c2;
+    float cosv = -c2;
+    cosv = cosv < 0.0f ? 0.0f : cosv;                            // std::max(0, .)
+    cosv = 1.0f < cosv ? 1.0f : cosv;                            // std::min(1, .)
+    qx_[j] = qx; qy_[j] = qy; qz_[j] = qz;
+    nx_[j] = dot3c<GC>(c0, c1, c2, R0, R1, R2);
+    ny_[j] = dot3c<GC>(c0, c1, c2, R3, R4, R5);
+    nz_[j] = dot3c<GC>(c0, c1, c2, R6, R7, R8);
+    cv_[j] = cosv;
+    okm &= (md < jump) ? 1 : 0; okm &= (cosv > 0.25f) ? 1 : 0;
+    ok_[j] = okm;
+  }
+}
+
+template <int GC>
+void extract_fuse_band_t(const View& v, int s, int r0, int r1, const FuseParams& fp, TaskBuf& tb) {
+  tb.extracted = 0; tb.masked = 0;
+  const int h = (v.H + s - 1) / s, w = (v.W + s - 1) / s;
+  const int i0 = std::max(1, r0), i1 = std::min(h - 1, r1);
+  const size_t cap = (h < 3 || w < 3 || i0 >= i1) ? 0 : static_cast<size_t>(i1 - i0) * static_cast<size_t>(w);
+  tb.ws.reset(cap);
+  tb.bg.reset(fp.include_background ? cap : 0);
+  if (cap == 0) return;    // NumPy: no inner pixels -> the edge mask is all False
+  thread_local std::vector<float> buf;
+  const size_t W = static_cast<size_t>(w);
+  if (buf.size() < 26 * W) buf.resize(26 * W);
+  float* D[3] = {buf.data(), buf.data() + W, buf.data() + 2 * W};
+  float* PX[3] = {buf.data() + 3 * W, buf.data() + 4 * W, buf.data() + 5 * W};
+  float* PY[3] = {buf.data() + 6 * W, buf.data() + 7 * W, buf.data() + 8 * W};
+  float* PZ[3] = {buf.data() + 9 * W, buf.data() + 10 * W, buf.data() + 11 * W};
+  float* QX = buf.data() + 12 * W; float* QY = buf.data() + 13 * W; float* QZ = buf.data() + 14 * W;
+  float* NX = buf.data() + 15 * W; float* NY = buf.data() + 16 * W; float* NZ = buf.data() + 17 * W;
+  float* CV = buf.data() + 18 * W;
+  int32_t* OK = reinterpret_cast<int32_t*>(buf.data() + 19 * W);   // one int32 per pixel (same width as float lanes)
+  auto load = [&](int i, float* __restrict Dr, float* __restrict Px, float* __restrict Py, float* __restrict Pz) {
+    const size_t base = static_cast<size_t>(i) * s * v.W;
+    const float sc = v.scale;
+    if (v.depth_f) {
+      for (int j = 0; j < w; ++j) Dr[j] = v.depth_f[base + static_cast<size_t>(j) * s];
+    } else {
+      const uint16_t* dp = v.depth + base;
+      for (int j = 0; j < w; ++j) Dr[j] = static_cast<float>(dp[static_cast<size_t>(j) * s]) * sc;
+    }
+    const float* ray = v.rays + base * 3;
+    for (int j = 0; j < w; ++j) {
+      const float d = Dr[j];
+      const float* r = ray + static_cast<size_t>(j) * s * 3;
+      Px[j] = r[0] * d; Py[j] = r[1] * d; Pz[j] = r[2] * d;
+    }
+  };
+  load(i0 - 1, D[0], PX[0], PY[0], PZ[0]);
+  load(i0, D[1], PX[1], PY[1], PZ[1]);
+  const bool any_caps = !fp.caps->empty();
+  size_t extracted = 0, masked = 0;
+  for (int i = i0; i < i1; ++i) {
+    load(i + 1, D[2], PX[2], PY[2], PZ[2]);
+    // loop 1: branch-free over the row
+    row_geometry<GC>(w, D[0], D[1], D[2], PX[0], PX[1], PX[2], PY[0], PY[1], PY[2], PZ[0], PZ[1], PZ[2], v.R, v.t,
+                     fp.ebmin, fp.ebmax, QX, QY, QZ, NX, NY, NZ, CV, OK);
+    const int32_t* ok_ = OK;
+    const float* qx_ = QX; const float* qy_ = QY; const float* qz_ = QZ;
+    const float* nx_ = NX; const float* ny_ = NY; const float* nz_ = NZ; const float* cv_ = CV;
+    // loop 2: accepted pixels only
+    const uint8_t* crow = v.rgb + static_cast<size_t>(i) * s * v.W * 3;
+    for (int j = 1; j < w - 1; ++j) {
+      if (!ok_[j]) continue;
+      ++extracted;
+      const float qx = qx_[j], qy = qy_[j], qz = qz_[j];
+      if (any_caps && capsule_masked(qx, qy, qz, *fp.caps, fp.gemv_code)) { ++masked; continue; }
+      const float nx = nx_[j], ny = ny_[j], nz = nz_[j];
+      const float cosv = cv_[j];
+      const float wc = cosv * std::sqrt(cosv);
+      const uint8_t* col = crow + static_cast<size_t>(j) * s * 3;
+      const bool in_roi = !fp.include_background ||
+                          (qx >= fp.rmin[0] && qx <= fp.rmax[0] && qy >= fp.rmin[1] && qy <= fp.rmax[1] &&
+                           qz >= fp.rmin[2] && qz <= fp.rmax[2]);
+      if (in_roi)
+        push_tier(tb.ws, voxel_key(qx, qy, qz, nx, ny, nz, fp.bmin, fp.vox_ws, fp.split_normals),
+                  qx, qy, qz, nx, ny, nz, wc, col[0], col[1], col[2]);
+      else
+        push_tier(tb.bg, voxel_key(qx, qy, qz, nx, ny, nz, fp.bmin, fp.vox_bg, false),
+                  qx, qy, qz, nx, ny, nz, wc, col[0], col[1], col[2]);
+    }
+    std::swap(D[0], D[1]); std::swap(D[1], D[2]);
+    std::swap(PX[0], PX[1]); std::swap(PX[1], PX[2]);
+    std::swap(PY[0], PY[1]); std::swap(PY[1], PY[2]);
+    std::swap(PZ[0], PZ[1]); std::swap(PZ[1], PZ[2]);
+  }
+  tb.extracted = extracted;
+  tb.masked = masked;
+}
+
+void extract_fuse_band(const View& v, int s, int r0, int r1, const FuseParams& fp, TaskBuf& tb) {
+  switch (fp.gemm_code) {
+    case 1: return extract_fuse_band_t<1>(v, s, r0, r1, fp, tb);
+    case 2: return extract_fuse_band_t<2>(v, s, r0, r1, fp, tb);
+    case 3: return extract_fuse_band_t<3>(v, s, r0, r1, fp, tb);
+    case 4: return extract_fuse_band_t<4>(v, s, r0, r1, fp, tb);
+    case 5: return extract_fuse_band_t<5>(v, s, r0, r1, fp, tb);
+    case 6: return extract_fuse_band_t<6>(v, s, r0, r1, fp, tb);
+    case 7: return extract_fuse_band_t<7>(v, s, r0, r1, fp, tb);
+    case 8: return extract_fuse_band_t<8>(v, s, r0, r1, fp, tb);
+    case 9: return extract_fuse_band_t<9>(v, s, r0, r1, fp, tb);
+    case 10: return extract_fuse_band_t<10>(v, s, r0, r1, fp, tb);
+    case 11: return extract_fuse_band_t<11>(v, s, r0, r1, fp, tb);
+    case 12: return extract_fuse_band_t<12>(v, s, r0, r1, fp, tb);
+    default: return extract_fuse_band_t<0>(v, s, r0, r1, fp, tb);
+  }
 }
 
 struct Fused {
@@ -173,146 +389,143 @@ struct Fused {
   size_t size() const { return x.size(); }
 };
 
-// MultiViewEnvironmentStitcher._voxel_fuse_tier (NumPy branch) over the points idx[] of src.
-// Voxels are split across P threads by key hash. Each thread walks its own points in input order (so every
-// voxel's float64 sums follow np.bincount's order), then the per-thread key lists are sorted and merged
-// (np.unique's order). The result is independent of P.
-void voxel_fuse(const Pts& src, const std::vector<uint32_t>& idx, float voxel_m, const float bmin[3], bool split_normals,
-                int n_threads, Fused& out) {
-  const size_t n = idx.size();
+struct FuseScratch { std::vector<uint64_t> a, b; std::vector<uint32_t> hist; };
+
+// MultiViewEnvironmentStitcher._voxel_fuse_tier (NumPy branch) over one tier, whose points are the band tasks'
+// buffers in task order (= NumPy's view/row input order).
+// np.unique sorts the voxel keys and np.bincount sums each voxel in input order. Each point gets one 64-bit
+// word (key - min_key) << idx_bits | input_position; sorting those words gives exactly that order (key
+// ascending, input order inside a voxel), and an LSD radix sort over the key bits does it in a few linear
+// passes. Runs of equal keys are summed in float64 in input order, as np.bincount does, split across threads
+// at run boundaries. The result does not depend on the thread count.
+// limit >= 0 applies _sample_points (indices k * m // limit) inside the fusion: voxels that would be dropped
+// are skipped instead of summed, and out holds only the kept voxels, in order.
+void fuse_tier(std::vector<TaskBuf>& tbs, size_t n_tasks, bool background, int n_threads, long long limit,
+               FuseScratch& S, Fused& out) {
+  auto tier = [&](size_t t) -> TierBuf& { return background ? tbs[t].bg : tbs[t].ws; };
   out = Fused();
+  std::vector<size_t> off(n_tasks + 1, 0);
+  int64_t key_lo = std::numeric_limits<int64_t>::max(), key_hi = std::numeric_limits<int64_t>::min();
+  for (size_t t = 0; t < n_tasks; ++t) {
+    const TierBuf& tb = tier(t);
+    off[t + 1] = off[t] + tb.n;
+    if (tb.n) { key_lo = std::min(key_lo, tb.lo); key_hi = std::max(key_hi, tb.hi); }
+  }
+  const size_t n = off[n_tasks];
   if (n == 0) return;
-  const int P = std::max(1, n_threads);
-  constexpr size_t CH = 32768;
-  const int n_chunks = static_cast<int>((n + CH - 1) / CH);
-  std::vector<int64_t> keys(n);
-  std::vector<uint8_t> part(n);
-  std::vector<uint32_t> cnt(static_cast<size_t>(n_chunks) * P, 0);
-  const float vox = voxel_m;
-  parallel_for(n_chunks, n_threads, [&](int t) {
-    const size_t k0 = static_cast<size_t>(t) * CH, k1 = std::min(n, k0 + CH);
-    uint32_t* c = cnt.data() + static_cast<size_t>(t) * P;
-    int64_t last_key = std::numeric_limits<int64_t>::min();
-    uint8_t last_part = 0;
-    for (size_t k = k0; k < k1; ++k) {
-      const uint32_t i = idx[k];
-      const int64_t q0 = static_cast<int64_t>(std::floor((src.x[i] - bmin[0]) / vox));
-      const int64_t q1 = static_cast<int64_t>(std::floor((src.y[i] - bmin[1]) / vox));
-      const int64_t q2 = static_cast<int64_t>(std::floor((src.z[i] - bmin[2]) / vox));
-      int64_t key = q0 * 1048576 + q1 * 1024 + q2;
-      if (split_normals) {
-        const float a0 = std::fabs(src.nx[i]), a1 = std::fabs(src.ny[i]), a2 = std::fabs(src.nz[i]);
-        int axis = 0; float best = a0;          // argmax: first maximum
-        if (a1 > best) { axis = 1; best = a1; }
-        if (a2 > best) { axis = 2; }
-        const float comp = axis == 0 ? src.nx[i] : (axis == 1 ? src.ny[i] : src.nz[i]);
-        key = key * 6 + axis * 2 + (comp < 0.0f ? 1 : 0);
-      }
-      keys[k] = key;
-      if (key != last_key) { last_key = key; last_part = static_cast<uint8_t>(mix64(static_cast<uint64_t>(key)) % P); }
-      part[k] = last_part;
-      ++c[last_part];
-    }
+  const int T = std::max(1, n_threads);
+  const uint64_t span = static_cast<uint64_t>(key_hi) - static_cast<uint64_t>(key_lo);
+  // the low bits hold (task, position in task): ordered like the input, and they address the task's own
+  // product buffer directly, so the products are never copied into one array
+  size_t max_local = 1;
+  for (size_t t = 0; t < n_tasks; ++t) max_local = std::max(max_local, tier(t).n);
+  int local_bits = 1, task_bits = 1;
+  while ((size_t{1} << local_bits) < max_local) ++local_bits;
+  while ((size_t{1} << task_bits) < n_tasks) ++task_bits;
+  const int idx_bits = local_bits + task_bits;
+  int key_bits = 0;
+  while (key_bits < 64 && (span >> key_bits) != 0) ++key_bits;
+  if (idx_bits + key_bits > 64) throw std::runtime_error("voxel_fuse: key range too large");
+  if (S.a.size() < n) { S.a.resize(n); S.b.resize(n); }
+  uint64_t* a = S.a.data();
+  uint64_t* b = S.b.data();
+  std::vector<const Prod*> tprod(n_tasks);
+  for (size_t t = 0; t < n_tasks; ++t) tprod[t] = tier(t).prod.data();
+  parallel_for(static_cast<int>(n_tasks), T, [&](int t) {
+    const TierBuf& tb = tier(t);
+    const size_t o = off[t];
+    const uint64_t tag = static_cast<uint64_t>(t) << local_bits;
+    for (size_t l = 0; l < tb.n; ++l)
+      a[o + l] = ((static_cast<uint64_t>(tb.key[l]) - static_cast<uint64_t>(key_lo)) << idx_bits) | tag | l;
   });
-  // per-partition ordered point lists (prefix sums over chunks keep the input order)
-  std::vector<std::vector<uint32_t>> plist(P);
-  std::vector<size_t> off(static_cast<size_t>(n_chunks) * P);
-  for (int p = 0; p < P; ++p) {
-    size_t acc = 0;
-    for (int t = 0; t < n_chunks; ++t) { off[static_cast<size_t>(t) * P + p] = acc; acc += cnt[static_cast<size_t>(t) * P + p]; }
-    plist[p].resize(acc);
+  // LSD radix over the key bits (stable passes, so input order survives inside equal keys)
+  const int n_pass = std::max(0, (key_bits + 10) / 11);
+  const int RB = n_pass ? (key_bits + n_pass - 1) / n_pass : 1;   // spread the bits evenly over the passes
+  const int RN = 1 << RB;
+  const int sc = static_cast<int>(std::max<size_t>(1, std::min<size_t>(static_cast<size_t>(T) * 4, (n + 8191) / 8192)));
+  const size_t sch = (n + sc - 1) / sc;
+  if (S.hist.size() < static_cast<size_t>(sc) * RN) S.hist.resize(static_cast<size_t>(sc) * RN);
+  uint32_t* hist = S.hist.data();
+  for (int p = 0; p < n_pass; ++p) {
+    const int shift = idx_bits + p * RB;
+    parallel_for(sc, T, [&](int c) {
+      uint32_t* h = hist + static_cast<size_t>(c) * RN;
+      std::fill(h, h + RN, 0u);
+      const size_t k0 = c * sch, k1 = std::min(n, k0 + sch);
+      for (size_t k = k0; k < k1; ++k) ++h[(a[k] >> shift) & (RN - 1)];
+    });
+    uint32_t run = 0;                                       // digit-major, chunk-minor exclusive prefix
+    for (int d = 0; d < RN; ++d)
+      for (int c = 0; c < sc; ++c) { uint32_t& h = hist[static_cast<size_t>(c) * RN + d]; const uint32_t v = h; h = run; run += v; }
+    parallel_for(sc, T, [&](int c) {
+      uint32_t* h = hist + static_cast<size_t>(c) * RN;
+      const size_t k0 = c * sch, k1 = std::min(n, k0 + sch);
+      for (size_t k = k0; k < k1; ++k) { const uint64_t v = a[k]; b[h[(v >> shift) & (RN - 1)]++] = v; }
+    });
+    std::swap(a, b);
   }
-  parallel_for(n_chunks, n_threads, [&](int t) {
-    const size_t k0 = static_cast<size_t>(t) * CH, k1 = std::min(n, k0 + CH);
-    std::vector<size_t> o(off.begin() + static_cast<size_t>(t) * P, off.begin() + static_cast<size_t>(t + 1) * P);
-    for (size_t k = k0; k < k1; ++k) plist[part[k]][o[part[k]]++] = static_cast<uint32_t>(k);
+  // runs of equal keys -> voxels. Chunk c owns the runs whose first element lies in it.
+  const uint64_t local_mask = (uint64_t{1} << local_bits) - 1;
+  const uint64_t task_mask = (uint64_t{1} << task_bits) - 1;
+  auto prod_at = [&](uint64_t v) -> const Prod& { return tprod[(v >> local_bits) & task_mask][v & local_mask]; };
+  std::vector<size_t> runs(sc, 0);
+  parallel_for(sc, T, [&](int c) {
+    const size_t k0 = c * sch, k1 = std::min(n, k0 + sch);
+    size_t r = 0;
+    for (size_t k = k0; k < k1; ++k) r += (k == 0 || (a[k] >> idx_bits) != (a[k - 1] >> idx_bits));
+    runs[c] = r;
   });
-
-  struct Acc { double ws, px, py, pz, cr, cg, cb, nx, ny, nz; };
-  struct KS { int64_t key; uint32_t slot; };
-  std::vector<std::vector<Acc>> accs(P);
-  std::vector<std::vector<KS>> kss(P);
-  parallel_for(P, P, [&](int p) {
-    const auto& L = plist[p];
-    size_t cap = 1024;
-    while (cap < 2 * L.size() + 16) cap <<= 1;     // <= 50% load even if every point is its own voxel
-    std::vector<int64_t> tkey(cap);
-    std::vector<int32_t> tslot(cap, -1);
-    auto& acc = accs[p];
-    auto& ks = kss[p];
-    acc.reserve(L.size() / 2 + 16);
-    ks.reserve(L.size() / 2 + 16);
-    int64_t last_key = std::numeric_limits<int64_t>::min();
-    int32_t last_slot = -1;
-    for (uint32_t k : L) {
-      const int64_t key = keys[k];
-      int32_t slot;
-      if (key == last_key) {
-        slot = last_slot;                      // neighbouring pixels usually share a voxel
-      } else {
-        size_t pos = static_cast<size_t>(mix64(static_cast<uint64_t>(key)) >> 7) & (cap - 1);
-        while (tslot[pos] >= 0 && tkey[pos] != key) pos = (pos + 1) & (cap - 1);
-        if (tslot[pos] < 0) {
-          tkey[pos] = key;
-          tslot[pos] = static_cast<int32_t>(acc.size());
-          acc.push_back(Acc{0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-          ks.push_back(KS{key, static_cast<uint32_t>(acc.size() - 1)});
-        }
-        slot = tslot[pos];
-        last_key = key; last_slot = slot;
+  std::vector<size_t> roff(sc + 1, 0);
+  for (int c = 0; c < sc; ++c) roff[c + 1] = roff[c] + runs[c];
+  const size_t m = roff[sc];
+  const bool thin = limit >= 0 && static_cast<size_t>(limit) < m;
+  const uint64_t L = thin ? static_cast<uint64_t>(limit) : m;
+  // voxel ordinal q is kept iff q == (k * m) // L for k = ceil(q * L / m); it goes to output slot k
+  auto slot_of = [&](uint64_t q) -> int64_t {
+    if (!thin) return static_cast<int64_t>(q);
+    const uint64_t k = (q * L + m - 1) / m;
+    return (k < L && (k * m) / L == q) ? static_cast<int64_t>(k) : -1;
+  };
+  const size_t m_out = static_cast<size_t>(L);
+  out.x.resize(m_out); out.y.resize(m_out); out.z.resize(m_out); out.nx.resize(m_out); out.ny.resize(m_out);
+  out.nz.resize(m_out); out.cf.resize(m_out); out.r.resize(m_out); out.g.resize(m_out); out.b.resize(m_out);
+  parallel_for(sc, T, [&](int c) {
+    const size_t k0 = c * sch, k1 = std::min(n, k0 + sch);
+    size_t k = k0;
+    while (k < k1 && k != 0 && (a[k] >> idx_bits) == (a[k - 1] >> idx_bits)) ++k;   // run started earlier
+    size_t q = roff[c];
+    while (k < k1) {
+      const uint64_t kk = a[k] >> idx_bits;
+      const int64_t slot = slot_of(q);
+      if (slot < 0) {                                   // dropped by the point cap: skip the run
+        do { ++k; } while (k < n && (a[k] >> idx_bits) == kk);
+        ++q;
+        continue;
       }
-      Acc& a = acc[slot];
-      const uint32_t i = idx[k];
-      const float w = std::max(src.w[i], 0.05f);
-      // np.bincount(inv, weights=float32 product): float32 product, float64 running sum in input order
-      a.ws += static_cast<double>(w);
-      a.px += static_cast<double>(src.x[i] * w);
-      a.py += static_cast<double>(src.y[i] * w);
-      a.pz += static_cast<double>(src.z[i] * w);
-      a.cr += static_cast<double>(static_cast<float>(src.r[i]) * w);
-      a.cg += static_cast<double>(static_cast<float>(src.g[i]) * w);
-      a.cb += static_cast<double>(static_cast<float>(src.b[i]) * w);
-      a.nx += static_cast<double>(src.nx[i] * w);
-      a.ny += static_cast<double>(src.ny[i] * w);
-      a.nz += static_cast<double>(src.nz[i] * w);
-    }
-    std::sort(ks.begin(), ks.end(), [](const KS& l, const KS& r) { return l.key < r.key; });
-  });
-
-  // k-way merge of the sorted partitions (np.unique order)
-  size_t m = 0;
-  for (auto& k : kss) m += k.size();
-  std::vector<const Acc*> order(m);
-  {
-    std::vector<size_t> head(P, 0);
-    for (size_t q = 0; q < m; ++q) {
-      int bp = -1;
-      for (int p = 0; p < P; ++p)
-        if (head[p] < kss[p].size() && (bp < 0 || kss[p][head[p]].key < kss[bp][head[bp]].key)) bp = p;
-      order[q] = &accs[bp][kss[bp][head[bp]++].slot];
-    }
-  }
-  out.x.resize(m); out.y.resize(m); out.z.resize(m); out.nx.resize(m); out.ny.resize(m); out.nz.resize(m);
-  out.cf.resize(m); out.r.resize(m); out.g.resize(m); out.b.resize(m);
-  parallel_for(static_cast<int>((m + 16383) / 16384), n_threads, [&](int t) {
-    const size_t q0 = static_cast<size_t>(t) * 16384, q1 = std::min(m, q0 + 16384);
-    for (size_t q = q0; q < q1; ++q) {
-      const Acc& a = *order[q];
-      const float wsum = static_cast<float>(a.ws);
+      double ws = 0, px = 0, py = 0, pz = 0, cr = 0, cg = 0, cb = 0, nx = 0, ny = 0, nz = 0;
+      do {
+        if (k + 8 < n) __builtin_prefetch(&prod_at(a[k + 8]));
+        const Prod& pr = prod_at(a[k]);
+        ws += pr.w; px += pr.x; py += pr.y; pz += pr.z; cr += pr.r; cg += pr.g; cb += pr.b;
+        nx += pr.nx; ny += pr.ny; nz += pr.nz;
+        ++k;
+      } while (k < n && (a[k] >> idx_bits) == kk);
+      const float wsum = static_cast<float>(ws);
       const float inv_w = 1.0f / std::max(wsum, 1e-6f);
-      out.x[q] = static_cast<float>(a.px) * inv_w;
-      out.y[q] = static_cast<float>(a.py) * inv_w;
-      out.z[q] = static_cast<float>(a.pz) * inv_w;
+      out.x[slot] = static_cast<float>(px) * inv_w;
+      out.y[slot] = static_cast<float>(py) * inv_w;
+      out.z[slot] = static_cast<float>(pz) * inv_w;
       auto u8 = [&](double sum) {
         double v = sum * static_cast<double>(inv_w);
         v = std::min(255.0, std::max(0.0, v));
         return static_cast<uint8_t>(v);
       };
-      out.r[q] = u8(a.cr); out.g[q] = u8(a.cg); out.b[q] = u8(a.cb);
-      const float n0 = static_cast<float>(a.nx), n1 = static_cast<float>(a.ny), n2 = static_cast<float>(a.nz);
+      out.r[slot] = u8(cr); out.g[slot] = u8(cg); out.b[slot] = u8(cb);
+      const float n0 = static_cast<float>(nx), n1 = static_cast<float>(ny), n2 = static_cast<float>(nz);
       const float nn = std::max(std::sqrt((n0 * n0 + n1 * n1) + n2 * n2), 1e-6f);
-      out.nx[q] = n0 / nn; out.ny[q] = n1 / nn; out.nz[q] = n2 / nn;
-      out.cf[q] = std::min(1.0f, std::max(0.1f, wsum * 0.5f));
+      out.nx[slot] = n0 / nn; out.ny[slot] = n1 / nn; out.nz[slot] = n2 / nn;
+      out.cf[slot] = std::min(1.0f, std::max(0.1f, wsum * 0.5f));
+      ++q;
     }
   });
 }
@@ -410,99 +623,53 @@ py::tuple stitch_cloud(py::list views, py::list capsules, std::tuple<float, floa
   stride = std::max(1, stride);
   n_threads = std::max(1, n_threads);
 
-  Pts all;
   double t_ms[5] = {0, 0, 0, 0, 0};
   auto clk = [] { return std::chrono::steady_clock::now(); };
   auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
   std::vector<size_t> view_counts(vs.size(), 0);
   Fused ws_f, bg_f;
-  size_t masked = 0;
+  size_t masked = 0, total = 0;
   std::vector<uint32_t> ws_sel, bg_sel;
   {
     py::gil_scoped_release release;
-    // A: extraction, (view, row band) tasks, concatenated in view/row order
-    const int band = 24;
+    // Buffers persist between frames (no page faults or zero-fills on the hot path). One stitch at a time.
+    static std::mutex scratch_mu;
+    static std::vector<TaskBuf>* tbs_p = new std::vector<TaskBuf>();
+    static FuseScratch* S = new FuseScratch();
+    std::lock_guard<std::mutex> scratch_lock(scratch_mu);
+    std::vector<TaskBuf>& tbs = *tbs_p;
+    // A: extraction + robot mask + tier split + voxel keys, (view, row band) tasks in view/row order
+    const int band = 16;
     struct Task { int v, r0, r1; };
     std::vector<Task> tasks;
     for (int vi = 0; vi < static_cast<int>(vs.size()); ++vi) {
       const int h = (vs[vi].H + stride - 1) / stride;
       for (int r0 = 0; r0 < h; r0 += band) tasks.push_back(Task{vi, r0, std::min(h, r0 + band)});
     }
+    if (tbs.size() < tasks.size()) tbs.resize(tasks.size());
+    FuseParams fp{ebmin, ebmax, bmin, rmin, rmax, &caps, static_cast<float>(voxel_roi_m), static_cast<float>(voxel_env_m),
+                  include_background, split_normals, gemm_code, gemv_code};
     auto c0 = clk();
-    std::vector<Pts> outs(tasks.size());
     parallel_for(static_cast<int>(tasks.size()), n_threads, [&](int t) {
-      extract_band(vs[tasks[t].v], stride, tasks[t].r0, tasks[t].r1, ebmin, ebmax, gemm_code, outs[t]);
+      extract_fuse_band(vs[tasks[t].v], stride, tasks[t].r0, tasks[t].r1, fp, tbs[t]);
     });
-    size_t total = 0;
-    std::vector<size_t> toff(tasks.size());
     for (size_t t = 0; t < tasks.size(); ++t) {
-      toff[t] = total;
-      view_counts[tasks[t].v] += outs[t].size();
-      total += outs[t].size();
+      view_counts[tasks[t].v] += tbs[t].extracted;
+      masked += tbs[t].masked;
+      total += tbs[t].extracted;
     }
-    all.x.resize(total); all.y.resize(total); all.z.resize(total); all.nx.resize(total); all.ny.resize(total);
-    all.nz.resize(total); all.w.resize(total); all.r.resize(total); all.g.resize(total); all.b.resize(total);
-    parallel_for(static_cast<int>(tasks.size()), n_threads, [&](int t) {
-      const Pts& o = outs[t];
-      const size_t d = toff[t];
-      std::copy(o.x.begin(), o.x.end(), all.x.begin() + d); std::copy(o.y.begin(), o.y.end(), all.y.begin() + d);
-      std::copy(o.z.begin(), o.z.end(), all.z.begin() + d); std::copy(o.nx.begin(), o.nx.end(), all.nx.begin() + d);
-      std::copy(o.ny.begin(), o.ny.end(), all.ny.begin() + d); std::copy(o.nz.begin(), o.nz.end(), all.nz.begin() + d);
-      std::copy(o.w.begin(), o.w.end(), all.w.begin() + d); std::copy(o.r.begin(), o.r.end(), all.r.begin() + d);
-      std::copy(o.g.begin(), o.g.end(), all.g.begin() + d); std::copy(o.b.begin(), o.b.end(), all.b.begin() + d);
-    });
     auto c1 = clk();
     t_ms[0] = ms(c0, c1);
-
-    // B: capsule mask + workspace/context split
-    std::vector<uint8_t> cls(total);   // 0 = masked, 1 = workspace, 2 = context
-    parallel_for(static_cast<int>((total + 32767) / 32768), n_threads, [&](int t) {
-      const size_t k0 = static_cast<size_t>(t) * 32768, k1 = std::min(total, k0 + 32768);
-      for (size_t k = k0; k < k1; ++k) {
-        const float px = all.x[k], py = all.y[k], pz = all.z[k];
-        bool keep = true;
-        for (const Capsule& c : caps) {
-          if (px < c.lo[0] || px > c.hi[0] || py < c.lo[1] || py > c.hi[1] || pz < c.lo[2] || pz > c.hi[2]) continue;
-          float d2;
-          if (c.point) {
-            const float e0 = px - c.a[0], e1 = py - c.a[1], e2 = pz - c.a[2];
-            d2 = e0 * e0 + e1 * e1 + e2 * e2;
-          } else {
-            const float ap[3] = {px - c.a[0], py - c.a[1], pz - c.a[2]};
-            float tt = dot3(ap, c.ab, gemv_code) / c.ab_len2;      // (ap @ ab) / ab_len2
-            tt = std::min(1.0f, std::max(0.0f, tt));
-            const float e0 = px - (c.a[0] + tt * c.ab[0]);
-            const float e1 = py - (c.a[1] + tt * c.ab[1]);
-            const float e2 = pz - (c.a[2] + tt * c.ab[2]);
-            d2 = e0 * e0 + e1 * e1 + e2 * e2;
-          }
-          if (!(d2 > c.r2)) { keep = false; break; }
-        }
-        if (!keep) { cls[k] = 0; continue; }
-        const bool in_roi = !include_background || (px >= rmin[0] && px <= rmax[0] && py >= rmin[1] && py <= rmax[1] &&
-                                                     pz >= rmin[2] && pz <= rmax[2]);
-        cls[k] = in_roi ? 1 : 2;
-      }
-    });
-    std::vector<uint32_t> ws_idx, bg_idx;
-    ws_idx.reserve(total);
-    for (size_t k = 0; k < total; ++k) {
-      if (cls[k] == 0) ++masked;
-      else if (cls[k] == 1) ws_idx.push_back(static_cast<uint32_t>(k));
-      else bg_idx.push_back(static_cast<uint32_t>(k));
-    }
+    // B: voxel fusion per tier (workspace keeps the split-normal keys; context never splits)
+    fuse_tier(tbs, tasks.size(), false, n_threads, ws_limit, *S, ws_f);
+    ws_sel = sample_indices(ws_f.size(), -1);
     auto c2 = clk();
-    t_ms[1] = ms(c1, c2);
-    // C: voxel fusion per tier (workspace keeps the split-normal keys; context never splits)
-    voxel_fuse(all, ws_idx, static_cast<float>(voxel_roi_m), bmin, split_normals, n_threads, ws_f);
-    ws_sel = sample_indices(ws_f.size(), ws_limit);
-    auto c3 = clk();
-    t_ms[2] = ms(c2, c3);
+    t_ms[2] = ms(c1, c2);
     if (include_background) {
-      voxel_fuse(all, bg_idx, static_cast<float>(voxel_env_m), bmin, false, n_threads, bg_f);
-      bg_sel = sample_indices(bg_f.size(), bg_limit);
+      fuse_tier(tbs, tasks.size(), true, n_threads, bg_limit, *S, bg_f);
+      bg_sel = sample_indices(bg_f.size(), -1);
     }
-    t_ms[3] = ms(c3, clk());
+    t_ms[3] = ms(c2, clk());
   }
   const py::ssize_t n_out = static_cast<py::ssize_t>(ws_sel.size() + bg_sel.size());
   py::array_t<float> pts({n_out, static_cast<py::ssize_t>(3)}), nrm({n_out, static_cast<py::ssize_t>(3)});
@@ -512,26 +679,31 @@ py::tuple stitch_cloud(py::list views, py::list capsules, std::tuple<float, floa
   float* np_ = nrm.mutable_data();
   uint8_t* cp = rgb.mutable_data();
   float* fp = conf.mutable_data();
-  size_t o = 0;
-  for (int tier = 0; tier < 2; ++tier) {
-    const Fused& f = tier == 0 ? ws_f : bg_f;
-    const auto& sel = tier == 0 ? ws_sel : bg_sel;
-    for (uint32_t i : sel) {
-      pp[3 * o] = f.x[i]; pp[3 * o + 1] = f.y[i]; pp[3 * o + 2] = f.z[i];
-      np_[3 * o] = f.nx[i]; np_[3 * o + 1] = f.ny[i]; np_[3 * o + 2] = f.nz[i];
-      cp[3 * o] = f.r[i]; cp[3 * o + 1] = f.g[i]; cp[3 * o + 2] = f.b[i];
-      fp[o] = f.cf[i];
-      ++o;
-    }
+  {
+    py::gil_scoped_release release;
+    const size_t n_ws = ws_sel.size(), n_all = static_cast<size_t>(n_out);
+    constexpr size_t OCH = 16384;
+    parallel_for(static_cast<int>((n_all + OCH - 1) / OCH), n_threads, [&](int t) {
+      const size_t o0 = static_cast<size_t>(t) * OCH, o1 = std::min(n_all, o0 + OCH);
+      for (size_t o = o0; o < o1; ++o) {
+        const bool ws = o < n_ws;
+        const Fused& f = ws ? ws_f : bg_f;
+        const uint32_t i = ws ? ws_sel[o] : bg_sel[o - n_ws];
+        pp[3 * o] = f.x[i]; pp[3 * o + 1] = f.y[i]; pp[3 * o + 2] = f.z[i];
+        np_[3 * o] = f.nx[i]; np_[3 * o + 1] = f.ny[i]; np_[3 * o + 2] = f.nz[i];
+        cp[3 * o] = f.r[i]; cp[3 * o + 1] = f.g[i]; cp[3 * o + 2] = f.b[i];
+        fp[o] = f.cf[i];
+      }
+    });
   }
   py::dict per_view;
   for (size_t k = 0; k < roles.size(); ++k) per_view[py::str(roles[k])] = static_cast<long long>(view_counts[k]);
   py::dict timing;
   timing["extract_ms"] = t_ms[0];
-  timing["mask_split_ms"] = t_ms[1];
+  timing["mask_split_ms"] = t_ms[1];   // merged into extract_ms (one pass per pixel)
   timing["fuse_workspace_ms"] = t_ms[2];
   timing["fuse_context_ms"] = t_ms[3];
-  timing["input_points"] = static_cast<long long>(all.size());
+  timing["input_points"] = static_cast<long long>(total);
   return py::make_tuple(pts, rgb, nrm, conf, static_cast<long long>(ws_sel.size()), per_view,
                         static_cast<long long>(masked), timing);
 }
@@ -555,20 +727,33 @@ py::tuple encode_wp3c_records(py::array_t<float, py::array::c_style | py::array:
   uint8_t* out = rec.mutable_data();
   {
     py::gil_scoped_release release;
-    for (int k = 0; k < 3; ++k) { bmin[k] = p[k]; bmax[k] = p[k]; }
-    for (py::ssize_t i = 1; i < n; ++i)
+    // per-chunk min/max in parallel (stitched points are finite, so min/max order does not matter)
+    const int mc = static_cast<int>((n + 32767) / 32768);
+    std::vector<float> cmin(3 * mc), cmax(3 * mc);
+    parallel_for(mc, n_threads, [&](int t) {
+      const py::ssize_t i0 = static_cast<py::ssize_t>(t) * 32768, i1 = std::min<py::ssize_t>(n, i0 + 32768);
+      float lo[3] = {p[3 * i0], p[3 * i0 + 1], p[3 * i0 + 2]}, hi[3] = {lo[0], lo[1], lo[2]};
+      for (py::ssize_t i = i0 + 1; i < i1; ++i)
+        for (int k = 0; k < 3; ++k) {
+          const float v = p[3 * i + k];
+          if (v < lo[k]) lo[k] = v;
+          if (v > hi[k]) hi[k] = v;
+        }
+      for (int k = 0; k < 3; ++k) { cmin[3 * t + k] = lo[k]; cmax[3 * t + k] = hi[k]; }
+    });
+    for (int k = 0; k < 3; ++k) { bmin[k] = cmin[k]; bmax[k] = cmax[k]; }
+    for (int t = 1; t < mc; ++t)
       for (int k = 0; k < 3; ++k) {
-        const float v = p[3 * i + k];
-        if (v < bmin[k]) bmin[k] = v;     // stitched points are finite (bounds-checked)
-        if (v > bmax[k]) bmax[k] = v;
+        if (cmin[3 * t + k] < bmin[k]) bmin[k] = cmin[3 * t + k];
+        if (cmax[3 * t + k] > bmax[k]) bmax[k] = cmax[3 * t + k];
       }
     for (int k = 0; k < 3; ++k) { bmax[k] = std::max(bmax[k], bmin[k] + 1e-3f); span[k] = bmax[k] - bmin[k]; }
-    parallel_for(static_cast<int>((n + 32767) / 32768), n_threads, [&](int t) {
-      const py::ssize_t i0 = static_cast<py::ssize_t>(t) * 32768, i1 = std::min<py::ssize_t>(n, i0 + 32768);
+    parallel_for(static_cast<int>((n + 8191) / 8192), n_threads, [&](int t) {
+      const py::ssize_t i0 = static_cast<py::ssize_t>(t) * 8192, i1 = std::min<py::ssize_t>(n, i0 + 8192);
       for (py::ssize_t i = i0; i < i1; ++i) {
         uint8_t* r = out + 12 * i;
         for (int k = 0; k < 3; ++k) {
-          float q = std::nearbyint((p[3 * i + k] - bmin[k]) / span[k] * 65535.0f);
+          float q = std::rint((p[3 * i + k] - bmin[k]) / span[k] * 65535.0f);
           q = std::min(65535.0f, std::max(0.0f, q));
           const uint16_t u = static_cast<uint16_t>(q);
           r[2 * k] = static_cast<uint8_t>(u & 0xFF);
@@ -576,11 +761,11 @@ py::tuple encode_wp3c_records(py::array_t<float, py::array::c_style | py::array:
         }
         r[6] = c[3 * i]; r[7] = c[3 * i + 1]; r[8] = c[3 * i + 2];
         for (int k = 0; k < 2; ++k) {
-          float q = std::nearbyint(nm[3 * i + k] * 127.0f);
+          float q = std::rint(nm[3 * i + k] * 127.0f);
           q = std::min(127.0f, std::max(-127.0f, q));
           r[9 + k] = static_cast<uint8_t>(static_cast<int8_t>(q));
         }
-        float q7 = std::nearbyint(cf[i] * 127.0f);
+        float q7 = std::rint(cf[i] * 127.0f);
         q7 = std::min(127.0f, std::max(0.0f, q7));
         r[11] = static_cast<uint8_t>(static_cast<uint8_t>(q7) | (nm[3 * i + 2] < 0.0f ? 0x80 : 0));
       }

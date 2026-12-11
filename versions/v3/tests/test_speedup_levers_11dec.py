@@ -239,6 +239,29 @@ def test_lever4_cpp_cloud_payload_identical(sequence, flag, include_background):
 
 
 @needs_core
+@pytest.mark.parametrize("limits", [(4000, 1500), (1, 1), (0, 0)])
+def test_lever4_point_cap_inside_fusion_matches(sequence, flag, limits):
+    """The C++ path applies the workspace/background point caps inside the voxel fusion (skipped voxels are
+    never summed); the kept voxels and payload must equal NumPy's fuse-then-sample."""
+    from wp3_live.gpu_env_stitcher import MultiViewEnvironmentStitcher, encode_wp3c_binary
+    cams, frames = sequence
+    views = {r: {"depth_raw": frames[2][r][1], "rgb_img": frames[2][r][0], "rays_f32": c.rays_f32,
+                 "depth_scale_m": 0.001, "T_table_cam": T} for (c, T), r in zip(cams, ("wrist", "tripod", "third"))}
+    st = MultiViewEnvironmentStitcher(use_gpu=False, stride=1, max_points=120000)
+    res = {}
+    for on in (False, True):
+        flag("WP3_CPP_CLOUD", on)
+        env = st.stitch(views, q6=None, include_background=True, split_normals=True,
+                        workspace_point_limit=limits[0], background_point_limit=limits[1])
+        res[on] = (env, encode_wp3c_binary(env, seq=1, stamp_ns=5, calib_epoch=3))
+    (e0, p0), (e1, p1) = res[False], res[True]
+    assert e0.workspace_count == e1.workspace_count
+    np.testing.assert_array_equal(e0.pts_xyz, e1.pts_xyz)
+    np.testing.assert_array_equal(e0.rgb_u8, e1.rgb_u8)
+    assert p0 == p1
+
+
+@needs_core
 def test_lever4_thread_count_does_not_change_result(sequence, flag, monkeypatch):
     from wp3_live.gpu_env_stitcher import MultiViewEnvironmentStitcher, encode_wp3c_binary
     cams, frames = sequence

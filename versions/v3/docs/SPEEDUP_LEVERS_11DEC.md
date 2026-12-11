@@ -18,17 +18,31 @@ absolute numbers. Scenes are synthetic 3-camera 848x480 renders at the 10 Dec la
 | 1. C++ policy kernels | `WP3_CPP_POLICY=1` | policy p50 21.1 ms, tick p95 29.5 ms | policy p50 15–16 ms, tick p95 ~19–24 ms | digest identical on lab4, separated4, triple_stack and 3 policies |
 | 2. Calibration check off the tick | `WP3_CALIB_CHECK_MODE=stagger` or `background` | spikes up to 11.9 ms | stagger p95 3.9 ms; background max 0.2 ms | digest identical |
 | 3. CPU pinning | `WP3_CPU_POSE`, `WP3_CPU_CLOUD`, `WP3_CPU_TICK_WORKER` | n/a in the VM | measure on the lab PC | no effect on the maths |
-| 4. C++ multi-core cloud | `WP3_CPP_CLOUD=1`, `WP3_CLOUD_THREADS=N` | NumPy: stride 3 61–70 ms, stride 1 458 ms, **120k-pt cloud 495 ms** | C++: stride 3 13 ms, stride 1 32 ms (4 thr), **120k-pt cloud 46.5 ms (4 thr)**; encode 1.6 to 0.5 ms | points, colours, normals, conf and WP3C bytes identical |
+| 4. C++ multi-core cloud | `WP3_CPP_CLOUD=1`, `WP3_CLOUD_THREADS=N` | NumPy: **120k-pt cloud 570–730 ms** + 10 ms encode | C++ (4 thr): **120k-pt cloud 11–18 ms + 1.3 ms encode** (1 thr: ~40 ms) | points, colours, normals, conf and WP3C bytes identical |
 | 5. Shared-memory epoch worker | `WP3_SHM_TICK=1` | 37.6 fps with 10 ms of node work per tick | 46.3 fps (+23%) | digest identical |
 
-The "120k-pt cloud" row uses all three cameras at full 848x480 resolution (stride 1), 387k input points
-and a 2 mm workspace voxel with a 0.6 x 0.6 m ROI, capped at 120,000 output points. In the VM, 4 threads
-split it as extract 10.6 ms, mask 1.7 ms, voxel fusion 27.4 ms and Python tail ~7 ms.
+The "120k-pt cloud" row is `bench/cloud_bench.py` with its defaults: all three cameras at full 848x480
+(stride 1), 2 mm workspace voxels, a 0.6 x 0.6 m ROI, capped at 120,000 output points. That is 390k–545k
+input points per frame depending on the ROI floor. With 4 VM threads the split is roughly extraction 4–7 ms,
+voxel fusion 5–10 ms, Python ~1 ms, WP3C encode 1.3 ms. A background-refresh frame (context tier on, 606k
+input points) takes ~26 ms, but it only runs once per background period.
 
-**On the 60 fps / 16.7 ms target.** The VM reaches 46.5 ms for the 120k cloud. The lab PC has about 2.5x
-faster cores and 12 hardware threads, so something like 12–18 ms with `WP3_CLOUD_THREADS=6` is plausible.
-That is an estimate, not a measurement. It also needs the cameras to deliver 60 fps: on 10 Dec, 60 fps
-streams were worse than 30 fps over USB, so check the frame rate before judging the cloud.
+How the cloud got from 46 ms (first version, 11 Dec morning) to 11–18 ms, every step bit-identical:
+* Voxel fusion is a parallel LSD radix sort of `(voxel key, input position)` words, then one float64 pass per
+  voxel in input order. It replaces the hash-table version (fusion 27 ms to 5–10 ms).
+* The point cap is applied inside the fusion: voxels that `_sample_points` would drop are never summed.
+* Extraction, robot mask, workspace/context split and voxel keys run in one pass per pixel. The per-row
+  geometry (depth and edge tests, transform, normal) is a branch-free loop that GCC vectorises with AVX2.
+  IEEE add, mul, div, sqrt and fma give the same bits in SIMD lanes, so nothing changes.
+* A persistent thread pool and buffers reused frame to frame (no thread start-up, page faults or zero-fills).
+* WP3C encode: parallel bounds scan, `rint` inlined.
+
+**On the 60 fps / 16.7 ms target.** On this 4-core VM the 120k cloud is 12–19 ms including the encode, so
+it is at the budget on hardware about 2.5x slower per core than the lab PC. On the Ryzen 5 5600 with
+`WP3_CLOUD_THREADS=6` it should land well under 16.7 ms (probably 5–9 ms), but that is an estimate until
+`bench/cloud_bench.py` is run there. The cameras also have to deliver 60 fps: on 10 Dec, 60 fps streams
+were worse than 30 fps over USB, so check the camera frame rate before judging the cloud. The ROS publish
+of a 1.4 MB WP3C message is not included in these numbers.
 
 Lever 5 only pays off when the node itself is busy (decode, ROS callbacks, stitch hand-off, overlay).
 With an idle node it costs ~1–2 ms of copying per tick (59 to 52 fps in the bare bench), so leave it
@@ -61,6 +75,7 @@ Rebuild the core after every pull: the Python side only uses the new kernels whe
 
 ```bash
 cd versions/v3
+python3 bench/cloud_bench.py --numpy --threads 1,3,6,12          # every line must say payload IDENTICAL
 python3 bench/tick_replay_bench.py --scene lab4 --frames 30 --repeat 3 --npz /tmp/wp3npz --out /tmp/base.json
 WP3_CPP_POLICY=1 python3 bench/tick_replay_bench.py --scene lab4 --frames 30 --repeat 3 --npz /tmp/wp3npz --compare /tmp/base.json
 WP3_CPP_POLICY=1 python3 bench/tick_replay_bench.py --scene lab4 --frames 30 --repeat 3 --npz /tmp/wp3npz --calib-mode background --compare /tmp/base.json
@@ -101,11 +116,12 @@ ls /dev/shm | grep wp3_tick         # must be empty; a crash leftover is swept o
 * `cpp/wp3_policy_kernels.cpp` (new): deprojection, heightmap, depth ROI, depth cues, RGB sampling,
   stripe peaks, coarse RGB stats, median, percentiles. Matches NumPy's float32/float64 promotion and
   median rules exactly.
-* `cpp/wp3_cloud_kernels.cpp` (new): multi-threaded band extraction, robot capsule mask, voxel fusion and
-  WP3C encoding. The voxel fusion partitions voxels by key hash, sums in input order and k-way merges in
-  key order, so the result does not depend on the thread count. A one-time probe matches NumPy's BLAS
+* `cpp/wp3_cloud_kernels.cpp` (new): one-pass multi-threaded extraction + robot capsule mask + voxel keys,
+  radix-sort voxel fusion with the point cap inside, and WP3C encoding. The result does not depend on the
+  thread count. A one-time probe matches NumPy's BLAS
   3-term dot-product order (FMA chains), which keeps the points bit-identical.
-* `cpp/build_cpp_core.sh`: builds the three sources with `-ffp-contract=off` (no silent FMA) and
+* `cpp/build_cpp_core.sh`: builds the three sources with `-ffp-contract=off` (no silent FMA),
+  `-fno-math-errno -fno-trapping-math` (lets GCC vectorise sqrt and selects; results unchanged) and
   `-mfma/-mavx2` when the CPU has them; `WP3_CPP_MARCH` overrides.
 * `wp3_live/cpp_policy.py` (new): flag gates, thread count, BLAS order probe.
 * `wp3_live/calib_check.py`: `CalibrationMonitor(schedule=inline|stagger|background)`; a reset discards
@@ -117,8 +133,11 @@ ls /dev/shm | grep wp3_tick         # must be empty; a crash leftover is swept o
   so Lever 5 can finish epochs on a collector thread. Results computed under an old calibration epoch are
   dropped.
 * `layered_cloud_node.py`: `WP3_CPU_CLOUD` pinning before rclpy starts.
-* `bench/tick_replay_bench.py` (new) and `tests/test_speedup_levers_11dec.py` (new, 13 tests).
+* `bench/tick_replay_bench.py`, `bench/cloud_bench.py` and `tests/test_speedup_levers_11dec.py` (new, 16 tests).
 
-Tests: 176 passed, 8 skipped, 2 xfailed with default flags and again with `WP3_CPP_POLICY=1 WP3_CPP_CLOUD=1
+Tests: 179 passed, 8 skipped, 2 xfailed with default flags and again with `WP3_CPP_POLICY=1 WP3_CPP_CLOUD=1
 WP3_CALIB_CHECK_MODE=background`. Not run here: the two rclpy suites (`test_stitch_decoupled.py`,
 `test_v4_gpu_and_stitcher.py`). Run them on the lab PC.
+One default-flag run had a single failure in `test_optimisations.py::test_temporal_skip_refresh_invalidation_and_warm_start`,
+which runs before any of the new tests. It passed in 7 reruns (alone, as a file and in the full suite), so it
+looks like an existing timing flake rather than something these changes caused.
