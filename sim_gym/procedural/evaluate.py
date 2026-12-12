@@ -38,6 +38,7 @@ XY_OK_MM = 5.0                # ASSUMED grasp-usable XY error
 YAW_OK_DEG = 5.0              # ASSUMED grasp-usable yaw error
 ZTOP_OK_MM = 5.0              # ASSUMED
 VIS_DETECTABLE = 0.5          # a GT block counts as "should be detected" if >= 50 % of its top face is seen by >= 1 cam
+FREE_TOP_DETECTABLE = 0.9     # ... and >= 90 % of its top face has no block above it (WP3 reports exposed tops only)
 DWELL_OK = DwellStatus(True, True, True, True, 0.0, 0.1, 0.2, 80.0, "ok")   # same as build_sheet_chain
 
 
@@ -107,6 +108,34 @@ def top_face_visibility(cm, T_table_cam: np.ndarray, depth_clean_u16: np.ndarray
     return out
 
 
+def free_top_fraction(blocks: list[dict[str, Any]], n: int = 5) -> np.ndarray:
+    """Plan-view fraction of each block's top face not covered by any block resting above it (or higher)."""
+    g = (np.arange(n) + 0.5) / n - 0.5
+    gu, gv = np.meshgrid(g * 0.9, g * 0.9)
+    out = np.ones(len(blocks))
+    for i, b in enumerate(blocks):
+        c, s_ = math.cos(b["yaw_rad"]), math.sin(b["yaw_rad"])
+        lx, ly = gu.ravel() * b["L"], gv.ravel() * b["W"]
+        px, py = b["cx"] + c * lx - s_ * ly, b["cy"] + s_ * lx + c * ly
+        covered = np.zeros(len(px), dtype=bool)
+        for j, o in enumerate(blocks):
+            if j == i or o["z0"] < b["z1"] - 1e-4:
+                continue
+            co, so = math.cos(o["yaw_rad"]), math.sin(o["yaw_rad"])
+            qx, qy = px - o["cx"], py - o["cy"]
+            covered |= (np.abs(co * qx + so * qy) <= o["L"] / 2) & (np.abs(-so * qx + co * qy) <= o["W"] / 2)
+        out[i] = 1.0 - covered.mean()
+    return out
+
+
+def _in_ambiguous(b: dict[str, Any], clusters) -> bool:
+    for cl in clusters:
+        r = max(cl.span_mm) / 2000.0 + 0.010
+        if math.hypot(b["cx"] - cl.xy_m[0], b["cy"] - cl.xy_m[1]) <= r:
+            return True
+    return False
+
+
 def yaw_err_deg(a: float, b: float, period_deg: float) -> float:
     d = (math.degrees(a - b)) % period_deg
     return min(d, period_deg - d)
@@ -114,7 +143,7 @@ def yaw_err_deg(a: float, b: float, period_deg: float) -> float:
 
 def score_frame(res, gt_blocks: list[dict[str, Any]], vis_top: np.ndarray) -> dict[str, Any]:
     preds = list(res.poses)
-    detectable = vis_top >= VIS_DETECTABLE
+    detectable = (vis_top >= VIS_DETECTABLE) & (free_top_fraction(gt_blocks) >= FREE_TOP_DETECTABLE)
     n_gt, n_pred = len(gt_blocks), len(preds)
     xy_err, yaw_err, z_err = [], [], []
     matched_gt = np.zeros(n_gt, dtype=bool)
@@ -138,15 +167,20 @@ def score_frame(res, gt_blocks: list[dict[str, Any]], vis_top: np.ndarray) -> di
             xy_err.append(D[gi, pi] * 1000.0)
             yaw_err.append(yaw_err_deg(p.yaw_rad, b["yaw_rad"], period))
             z_err.append(abs(float(p.z_top_m) - b["z1"]) * 1000.0)
-    fn_det = int(np.sum(detectable & ~matched_gt))
+    unmatched_det = np.nonzero(detectable & ~matched_gt)[0]
+    fn_det = len(unmatched_det)
+    fn_abst = sum(_in_ambiguous(gt_blocks[i], res.ambiguous_clusters) for i in unmatched_det)
+    fn_silent = fn_det - fn_abst
     xy_max = max(xy_err) if xy_err else 0.0
     yaw_max = max(yaw_err) if yaw_err else 0.0
     z_max = max(z_err) if z_err else 0.0
     usable = (fn_det == 0 and n_fp == 0 and xy_max <= XY_OK_MM and yaw_max <= YAW_OK_DEG and z_max <= ZTOP_OK_MM)
-    if fn_det:
-        mode = "miss"
-    elif n_fp:
-        mode = "phantom"
+    if n_fp:
+        mode = "phantom"          # reported a block that is not there
+    elif fn_silent:
+        mode = "miss"             # detectable block neither reported nor flagged
+    elif fn_abst:
+        mode = "abstain"          # detectable block not posed but inside a flagged ambiguous cluster
     elif xy_max > XY_OK_MM:
         mode = "xy"
     elif yaw_max > YAW_OK_DEG:
@@ -158,7 +192,7 @@ def score_frame(res, gt_blocks: list[dict[str, Any]], vis_top: np.ndarray) -> di
     return {
         "status": res.status, "fallback_mode": res.fallback_mode, "n_gt": n_gt,
         "n_detectable": int(detectable.sum()), "n_pred": n_pred, "tp": int(matched_gt.sum()),
-        "fn_detectable": fn_det, "fp": int(n_fp), "n_ambiguous": len(res.ambiguous_clusters),
+        "fn_detectable": fn_det, "fn_silent": int(fn_silent), "fn_abstained": int(fn_abst), "fp": int(n_fp), "n_ambiguous": len(res.ambiguous_clusters),
         "xy_err_mean_mm": round(float(np.mean(xy_err)), 3) if xy_err else None, "xy_err_max_mm": round(xy_max, 3),
         "yaw_err_mean_deg": round(float(np.mean(yaw_err)), 3) if yaw_err else None, "yaw_err_max_deg": round(yaw_max, 3),
         "ztop_err_max_mm": round(z_max, 3), "scene_ok": bool(usable), "fail_mode": mode,

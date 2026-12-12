@@ -82,3 +82,12 @@ def test_tower_matching_uses_height():
     res = SimpleNamespace(poses=[pred], status="ok", fallback_mode="dual_view", ambiguous_clusters=[])
     sc = score_frame(res, [low, top], np.array([0.0, 1.0]))
     assert sc["tp"] == 1 and sc["fn_detectable"] == 0 and sc["fail_mode"] == "ok"
+
+
+def test_free_top_fraction_in_tower():
+    from sim_gym.procedural.evaluate import free_top_fraction
+    blocks, _ = sg.gen_tower(np.random.default_rng(0), 4, {"dims": "jenga_nominal", "block_colour": "wood_light"})
+    ft = free_top_fraction(blocks)
+    top = max(b["layer"] for b in blocks)
+    assert all(ft[i] == 1.0 for i, b in enumerate(blocks) if b["layer"] == top)
+    assert all(ft[i] < 0.9 for i, b in enumerate(blocks) if b["layer"] == 1)

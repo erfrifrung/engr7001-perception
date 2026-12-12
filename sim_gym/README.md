@@ -44,8 +44,11 @@ Unattended on Colab: `sim_gym/colab/procedural_scene_gym.ipynb` (Run all; resuma
 ## Scoring (`evaluate.py`)
 
 Hungarian match of WP3 poses to ground-truth block centres (25 mm gate). A block "should be detected" when at
-least 50 % of its top face is visible to at least one camera (clean-depth visibility test). Each frame gets one
-`fail_mode`: miss, phantom, xy (> 5 mm), yaw (> 5 deg, mod 180 or 90 for squares), ztop (> 5 mm), or ok. The
+least 50 % of its top face is visible to at least one camera (clean-depth visibility test) and at least 90 % of
+its top face has no block above it (WP3 poses exposed tops; tower facades are scored by the P3 study, not here).
+Each frame gets one `fail_mode`, worst first: phantom (pose with no block), miss (detectable block neither posed
+nor flagged), abstain (not posed but inside a WP3 ambiguous cluster), xy (> 5 mm), yaw (> 5 deg, mod 180 or 90
+for squares), ztop (> 5 mm), or ok. `block_recall` = posed detectable blocks / detectable blocks. The
 5 mm / 5 deg / 5 mm grasp thresholds are ASSUMED until grasp tolerance is measured.
 
 ## Known limits (read before quoting numbers)

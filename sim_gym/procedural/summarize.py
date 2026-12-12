@@ -3,7 +3,7 @@
     python -m sim_gym.procedural.summarize --out OUT
 
 Writes OUT/rows_all.csv, OUT/SUMMARY.md and OUT/summary_by_factor.csv. Rates carry Wilson 95 % intervals.
-A failure is any frame whose fail_mode is not "ok" (miss, phantom, xy, yaw, ztop; thresholds in evaluate.py,
+A failure is any frame whose fail_mode is not "ok" (phantom, miss, abstain, xy, yaw, ztop; thresholds in evaluate.py,
 ASSUMED until grasp tolerance is measured). Static scenes and sequence frames are reported separately.
 """
 from __future__ import annotations
@@ -46,6 +46,13 @@ def load_rows(out: Path) -> pd.DataFrame:
     return df
 
 
+def _recall(g: pd.DataFrame) -> float:
+    """Per-block recall: matched detectable blocks / detectable blocks (a block can be matched while not 'detectable')."""
+    det = float(g["n_detectable"].sum())
+    hit = float((g["n_detectable"] - g["fn_detectable"]).sum())
+    return round(hit / det, 4) if det else float("nan")
+
+
 def factor_table(df: pd.DataFrame) -> pd.DataFrame:
     out = []
     fail = df["fail_mode"] != "ok"
@@ -57,9 +64,10 @@ def factor_table(df: pd.DataFrame) -> pd.DataFrame:
             lo, hi = wilson(k, n)
             out.append({"factor": col.removeprefix("f_"), "level": str(lvl), "n": n, "fail": k,
                         "fail_rate": round(k / n, 4), "ci95_lo": round(lo, 4), "ci95_hi": round(hi, 4),
-                        "miss": int((g["fail_mode"] == "miss").sum()), "phantom": int((g["fail_mode"] == "phantom").sum()),
+                        "miss": int((g["fail_mode"] == "miss").sum()), "abstain": int((g["fail_mode"] == "abstain").sum()), "phantom": int((g["fail_mode"] == "phantom").sum()),
                         "xy": int((g["fail_mode"] == "xy").sum()), "yaw": int((g["fail_mode"] == "yaw").sum()),
                         "ztop": int((g["fail_mode"] == "ztop").sum()),
+                        "block_recall": _recall(g),
                         "xy_err_p95_mm": round(float(g["xy_err_max_mm"].quantile(0.95)), 2) if len(g) else None})
     t = pd.DataFrame(out)
     if not t.empty:
@@ -103,6 +111,7 @@ def summarize(out: Path) -> str:
         unit = "scenes" if kind == "static" else "sequence frames"
         parts.append(f"\n## {kind.title()} ({n} {unit})\n")
         parts.append(f"Overall failure rate **{k / n:.1%}** (95% CI {lo:.1%}-{hi:.1%}). "
+                     f"Per-block recall {_recall(d):.1%} of detectable blocks; phantoms {int(d['fp'].sum())}. "
                      f"Median XY error of matched blocks {d['xy_err_mean_mm'].median():.2f} mm; "
                      f"WP3 epoch median {d['wp3_s'].median() * 1000:.0f} ms, render median {d['render_s'].median():.2f} s.\n")
         modes = d["fail_mode"].value_counts().rename_axis("fail_mode").reset_index(name="n")
@@ -113,7 +122,7 @@ def summarize(out: Path) -> str:
         worst = ft[ft["n"] >= 30].sort_values("fail_rate", ascending=False)
         parts.append("\nWorst factor levels (n >= 30), sorted by failure rate:\n")
         parts.append(md_table(worst, ["factor", "level", "n", "fail_rate", "ci95_lo", "ci95_hi", "lift_vs_overall",
-                                      "miss", "phantom", "xy", "yaw", "ztop"], n=15) + "\n")
+                                      "block_recall", "miss", "abstain", "phantom", "xy", "yaw", "ztop"], n=15) + "\n")
         fails = d[d["fail_mode"] != "ok"].sort_values("xy_err_max_mm", ascending=False)
         if not fails.empty:
             parts.append("\nExample failures to replay (`python -m sim_gym.procedural.run_batch --out OUT --replay ID`):\n")
