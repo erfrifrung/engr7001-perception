@@ -1,0 +1,121 @@
+{
+  "gym_version": "procedural_gym_v0.1",
+  "command": "/home/claude/venv/bin/python -m sim_gym.procedural.run_batch --out /home/claude/runs/P3_clean_seed14 --campaign-seed 14 --static 160 --sequences 0 --shard-size 20 --overrides {\"dims\": \"jenga_nominal\", \"calib_rot_deg\": 0.0, \"calib_trans_mm\": 0.0, \"photometric\": \"none\", \"occluder\": \"none\", \"cameras\": \"all3\", \"noise_scale\": 1.0}",
+  "repo_commit": "ad885e39ecbf73f18b5f8c647dde4fddc9246761",
+  "repo_dirty": false,
+  "repo_branch": "claude/project-thread-npdamx",
+  "wp3_root": "/home/claude/engr7001-perception/versions/v3",
+  "wp3_commit": "ad885e39ecbf73f18b5f8c647dde4fddc9246761",
+  "wp3_preset": "printed_jenga",
+  "wp3_policy": "merged_corroborated",
+  "wp3_config_hash": "cc70aa04e4f2d273",
+  "p2_fit_file": "/home/claude/engr7001-perception/study/results/p2_fit_12nov.json",
+  "p2_fit_sha256": "e848cbd27f401b7d8acc89db89ba95b928a6e7b770c562a9a6fd1bef61574bec",
+  "campaign_seed": 14,
+  "overrides": {
+    "dims": "jenga_nominal",
+    "calib_rot_deg": 0.0,
+    "calib_trans_mm": 0.0,
+    "photometric": "none",
+    "occluder": "none",
+    "cameras": "all3",
+    "noise_scale": 1.0
+  },
+  "n_static": 160,
+  "n_sequences": 0,
+  "shard_size": 20,
+  "factor_levels": {
+    "dims": {
+      "jenga_nominal": 0.4,
+      "jenga_jitter": 0.3,
+      "cube45": 0.15,
+      "mixed_boxes": 0.15
+    },
+    "gap_mm": {
+      "0.0": 0.3,
+      "0.5": 0.2,
+      "1.0": 0.2,
+      "2.0": 0.15,
+      "5.0": 0.15
+    },
+    "occluder": {
+      "none": 0.55,
+      "hand_above": 0.15,
+      "forearm": 0.15,
+      "gripper": 0.15
+    },
+    "rig": {
+      "calib_4dec": 0.8,
+      "p2_1dec": 0.2
+    },
+    "res": {
+      "848x480": 0.5,
+      "1280x720": 0.3,
+      "640x480": 0.2
+    },
+    "calib_rot_deg": {
+      "0.0": 0.3,
+      "0.1": 0.2,
+      "0.25": 0.2,
+      "0.5": 0.15,
+      "1.0": 0.15
+    },
+    "calib_trans_mm": {
+      "0.0": 0.4,
+      "1.0": 0.25,
+      "2.0": 0.2,
+      "4.0": 0.15
+    },
+    "sensor_beta": {
+      "as_built": 0.5,
+      "zero": 0.5
+    },
+    "noise_scale": {
+      "1.0": 0.5,
+      "2.0": 0.5
+    },
+    "photometric": {
+      "none": 0.4,
+      "dim": 0.15,
+      "bright": 0.15,
+      "colour_cast": 0.15,
+      "noisy": 0.15
+    },
+    "block_colour": {
+      "wood_light": 0.5,
+      "wood_dark": 0.25,
+      "printed_mixed": 0.25
+    },
+    "cameras": {
+      "all3": 0.7,
+      "no_third": 0.1,
+      "wrist_only": 0.1,
+      "side_only": 0.1
+    }
+  },
+  "seq_factor_levels": {
+    "fps": {
+      "30": 0.6,
+      "15": 0.4
+    },
+    "skew_ms": {
+      "0.0": 0.25,
+      "20.0": 0.25,
+      "40.0": 0.25,
+      "70.0": 0.25
+    },
+    "speed_mps": {
+      "0.02": 0.25,
+      "0.05": 0.25,
+      "0.1": 0.25,
+      "0.2": 0.25
+    }
+  },
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "opencv": "5.1.0",
+  "scipy": "1.18.1",
+  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "cpu_count": 4,
+  "started_utc": "2026-12-12T14:27:40Z"
+}
