@@ -32,7 +32,8 @@ from wp3_live.temporal_cache import EpochTemporalCache  # noqa: E402
 P2_FIT_PATH = STUDY_DIR / "results" / "p2_fit_12nov.json"
 WP3_PRESET = "printed_jenga"
 WP3_POLICY = "merged_corroborated"
-MATCH_GATE_M = 0.025          # prediction further than this from every GT centre = false positive
+MATCH_GATE_M = 0.025          # prediction further than this (XY) from every GT centre = false positive
+MATCH_GATE_Z_M = 0.0075       # ... or with top height off by more than half a Jenga block height
 XY_OK_MM = 5.0                # ASSUMED grasp-usable XY error
 YAW_OK_DEG = 5.0              # ASSUMED grasp-usable yaw error
 ZTOP_OK_MM = 5.0              # ASSUMED
@@ -119,11 +120,15 @@ def score_frame(res, gt_blocks: list[dict[str, Any]], vis_top: np.ndarray) -> di
     matched_gt = np.zeros(n_gt, dtype=bool)
     n_fp = n_pred
     if n_gt and n_pred:
-        G = np.array([[b["cx"], b["cy"]] for b in gt_blocks])
-        P = np.array([[p.xy_m[0], p.xy_m[1]] for p in preds])
-        D = np.linalg.norm(G[:, None, :] - P[None, :, :], axis=2)
-        r, c = linear_sum_assignment(D)
-        keep = D[r, c] <= MATCH_GATE_M
+        # Match in XY *and* top height: tower layers 1, 3, 5 ... share the same XY, so XY alone is ambiguous.
+        G = np.array([[b["cx"], b["cy"], b["z1"]] for b in gt_blocks])
+        P = np.array([[p.xy_m[0], p.xy_m[1], float(p.z_top_m)] for p in preds])
+        D = np.linalg.norm(G[:, None, :2] - P[None, :, :2], axis=2)
+        DZ = np.abs(G[:, None, 2] - P[None, :, 2])
+        gated = (D <= MATCH_GATE_M) & (DZ <= MATCH_GATE_Z_M)
+        cost = np.where(gated, D + DZ, 1e3)
+        r, c = linear_sum_assignment(cost)
+        keep = gated[r, c]
         r, c = r[keep], c[keep]
         matched_gt[r] = True
         n_fp = n_pred - len(c)

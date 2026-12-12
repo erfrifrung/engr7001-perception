@@ -70,3 +70,15 @@ def test_clean_jenga_scatter_is_detected():
     assert r["status"] == "ok"
     assert r["tp"] == 3 and r["fp"] == 0
     assert r["xy_err_max_mm"] < 2.0
+
+
+def test_tower_matching_uses_height():
+    """A prediction on the top layer must match the top block, not a lower block at the same XY."""
+    from types import SimpleNamespace
+    from sim_gym.procedural.evaluate import score_frame
+    low = sg.make_block(0, 0, 0.0, sg.JENGA_LWH_M, 0.0, (0, 0, 0))
+    top = sg.make_block(0, 0, 0.030, sg.JENGA_LWH_M, 0.0, (0, 0, 0))
+    pred = SimpleNamespace(xy_m=(0.0005, 0.0), z_top_m=0.045, yaw_rad=0.0)
+    res = SimpleNamespace(poses=[pred], status="ok", fallback_mode="dual_view", ambiguous_clusters=[])
+    sc = score_frame(res, [low, top], np.array([0.0, 1.0]))
+    assert sc["tp"] == 1 and sc["fn_detectable"] == 0 and sc["fail_mode"] == "ok"
