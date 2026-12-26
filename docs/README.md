@@ -26,6 +26,7 @@ Run the [striped block example](../README.md#run-the-synthetic-demo), then [foll
 - [Integration quickstart](WP3_TWIN_CONTRACT_AND_QUICKSTART.md) · 8 December message contract and WSL verification.
 - [Requirements verification](WP3_REQUIREMENTS_VERIFICATION_8DEC.md) · Simulations, replay and ROS checks by requirement.
 - [Native processing runbook](TIER_C_CPP_30HZ_RUNBOOK.md) · “Tier C” means the native receiver and acceleration configuration. The title names a rate goal.
+- [Choosing a worker](WORKERS.md) · When a late result gets dropped and what to test offline.
 - [Layered cloud](LAYERED_CLOUD_RUNBOOK.md) · Refresh the working area more often than the background.
 - [11 December speed experiments](../versions/v3/docs/SPEEDUP_LEVERS_11DEC.md) · Five optional changes measured in a virtual machine.
 - [Lab runbook](../versions/v3/docs/LAB_RUNBOOK.md) · Historical calibration and session procedure.

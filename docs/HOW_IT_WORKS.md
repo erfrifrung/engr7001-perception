@@ -6,7 +6,7 @@ The height profile across these two blocks is almost flat. To find the left bloc
 
 ## 1. Choose the images
 
-[The ROS 2 node](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L730-L811) pairs colour with depth for each camera. When a fresh wrist image arrives, the node looks for the closest fixed-camera timestamps in its buffer. An older image may match better than the latest one.
+[The ROS 2 node](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L980-L1060) pairs colour with depth for each camera. When a fresh wrist image arrives, the node looks for the closest fixed-camera timestamps in its buffer. An older image may match better than the latest one.
 
 The [launch file](../versions/v3/ros2_ws/src/wp3_live_perception/launch/wp3_live.launch.py#L51) allows 70 ms between views, while the [configuration class](../versions/v3/wp3_live/config.py#L103-L104) defaults to 80 ms. The cameras can still expose at different times.
 

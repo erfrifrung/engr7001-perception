@@ -4,7 +4,7 @@
 
 ## What I send
 
-WP3 [publishes](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L1202-L1215) one JSON snapshot on [`/wp3_live/scene_observation`](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L425), as a ROS 2 string.
+WP3 [publishes](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L1509-L1522) one JSON snapshot on [`/wp3_live/scene_observation`](../versions/v3/ros2_ws/src/wp3_live_perception/wp3_live_perception/live_node.py#L435), as a ROS 2 string.
 
 | Read this | Meaning and recommended handling |
 |---|---|

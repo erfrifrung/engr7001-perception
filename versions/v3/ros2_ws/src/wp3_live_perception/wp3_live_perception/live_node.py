@@ -62,6 +62,7 @@ from wp3_live.stitch_process import make_stitch_worker
 from wp3_live.shm_ingest_client import select_nearest_stamp  # noqa: E402
 from wp3_live.advisory_process import make_advisory_workers
 from wp3_live.shm_ingest_client import ShmIngestClient
+from wp3_live.async_tick import AsyncTickWorker, async_result_drop_reason, frame_drop_reason  # noqa: E402
 from wp3_live.cpp_bridge import cpp_core_status, get_cpp_core  # noqa: E402
 from wp3_live.gpu_mask_worker import AsyncMaskWorker, SAM2MaskChallenger  # noqa: E402
 from wp3_live.gpu_object_detector import AsyncDetectorWorker, GPUObjectDetector  # noqa: E402
@@ -75,6 +76,13 @@ configure_single_thread_libs()
 
 
 ROBOT_LINKS = ("link_base", "link1", "link2", "link3", "link4", "link5", "link6", "link_tcp")
+
+
+def _tick_mode(shm_tick: bool) -> str:
+    async_tick = os.environ.get("WP3_ASYNC_TICK", "0").strip() == "1"
+    if shm_tick and async_tick:
+        raise ValueError("Choose only one tick worker: shm_tick or WP3_ASYNC_TICK")
+    return "async" if async_tick else ("shm" if shm_tick else "serial")
 
 
 def _stamp_ns(stamp) -> int:
@@ -167,6 +175,7 @@ class WP3LivePerceptionNode(Node):
         self.declare_parameter("retire_on_observed_free", "")
         self.declare_parameter("event_driven_wakeup", True)
 
+        tick_mode = _tick_mode(bool(self.get_parameter("shm_tick").value))
         cfg_path = str(self.get_parameter("config").value)
         self.policy = str(self.get_parameter("policy").value)
         self.wrist_ns = str(self.get_parameter("wrist_ns").value).rstrip("/")
@@ -370,7 +379,8 @@ class WP3LivePerceptionNode(Node):
             self._tick_guard_max = 50
         self._tick_errors_in_row = 0
         self._tick_errors_total = 0
-        self._finish_lock = threading.Lock()          # tracker + publish; shared with the Lever 5 collector
+        # A static transform lookup during publication can itself invalidate calibration.
+        self._finish_lock = threading.RLock()
 
         # Lever 3: pin the node (and every thread it has started so far) before the heavy workers start
         self._cpus = pin_current_process("pose", str(self.get_parameter("cpu_affinity").value).strip() or None,
@@ -380,7 +390,7 @@ class WP3LivePerceptionNode(Node):
         self._shm_pending: dict[int, dict[str, Any]] = {}
         self._shm_stop_evt = threading.Event()
         self._shm_collector: threading.Thread | None = None
-        if bool(self.get_parameter("shm_tick").value):
+        if tick_mode == "shm":
             wcpus = cpus_for("tick_worker", str(self.get_parameter("tick_worker_cpu_affinity").value).strip() or None)
             self._shm_tick = ShmTickWorker(self.cfg, max_inflight=int(self.get_parameter("shm_tick_inflight").value),
                                            cpu_list=wcpus or None)
@@ -426,6 +436,24 @@ class WP3LivePerceptionNode(Node):
         self.pub_health = self.create_publisher(String, "/wp3_live/health", 10)
         self.pub_detections = self.create_publisher(Detection3DArray, "/wp3_live/detections3d", 10)
         self.pub_markers = self.create_publisher(MarkerArray, "/wp3_live/markers", 10)
+        # 10 Dec lab profiling (opt-in levers via env; defaults keep the original behaviour)
+        self.pub_tick_profile = self.create_publisher(String, "/wp3_live/tick_profile", 10)
+        self._last_tick_start_ns = None
+        self._gc_pause_ns = 0
+        self._gc_t0 = 0
+        def _gc_cb(phase, info):
+            if phase == "start":
+                self._gc_t0 = time.perf_counter_ns()
+            else:
+                self._gc_pause_ns += time.perf_counter_ns() - self._gc_t0
+        self._profile_gc_callback = _gc_cb
+        gc.callbacks.append(_gc_cb)
+        self._lever_skip_unsub = os.environ.get("WP3_SKIP_UNSUBSCRIBED_MARKERS", "0") == "1"
+        if os.environ.get("WP3_GC_FREEZE", "0") == "1":
+            gc.collect()
+            gc.freeze()
+            gc.set_threshold(50000, 50, 100)
+            self.get_logger().warn("[lever B] gc.freeze() + gen0 threshold 50000")
         self.pub_overlay = self.create_publisher(Image, "/wp3_live/overlay", 1)
         self.pub_stitched = self.create_publisher(UInt8MultiArray, "/wp3_live/stitched_cloud_bin", 2)
         self.pub_gpu_dets = self.create_publisher(String, "/wp3_live/gpu_detections", 5)
@@ -458,6 +486,15 @@ class WP3LivePerceptionNode(Node):
             self.get_logger().info(f"3D stitcher decoupled from the perception tick: {self._stitch_hz:.1f} Hz timer")
         if self.event_driven_wakeup:
             self._pair_gc = self.create_guard_condition(self._tick, callback_group=self._tick_cb_group)
+        # 11 Dec: opt-in overlapped tick worker (WP3_ASYNC_TICK=1). Default 0 = the serial tick below, unchanged.
+        self._async: AsyncTickWorker | None = None
+        self._async_gc = None
+        self._async_ctx: dict[str, Any] | None = None
+        self._async_joints: list = []
+        self._async_gyro: list = []
+        self._async_stats = {"published": 0, "dropped_epoch": 0, "dropped_age": 0, "fallback": None}
+        if tick_mode == "async":
+            self._start_async_tick(plane_max_offset)
         self.get_logger().info(
             f"wp3_live_node started (policy={self.policy}, wrist={self.wrist_ns}, side={self.side_ns}, third={self.third_ns or 'disabled'}, event_wakeup={self.event_driven_wakeup}, display-only)"
         )
@@ -536,9 +573,9 @@ class WP3LivePerceptionNode(Node):
     def _on_calibration_change(self, frame: str, dt_mm: float, dr_deg: float) -> None:
         """V3.2: /tf_static changed under a running node: new calibration epoch, drop every track from the old one
         (their poses were computed in the old geometry). Consumers see the new calibration_epoch string."""
-        self._calib_rev += 1
-        self.cfg.calib_epoch = f"{self._calib_base}#r{self._calib_rev}"
         with self._finish_lock:
+            self._calib_rev += 1
+            self.cfg.calib_epoch = f"{self._calib_base}#r{self._calib_rev}"
             self.tracker.reset()
         self.calib_monitor.reset()
         if getattr(self, "_shm_tick", None) is not None:
@@ -603,7 +640,8 @@ class WP3LivePerceptionNode(Node):
                     gseq = client.global_frame_seq()
                     if gseq != self._shm_last_global_seq:
                         self._shm_last_global_seq = gseq
-                        now_ns = time.monotonic_ns()
+                        # _last_tick_end_ns comes from the node clock, not the process clock.
+                        now_ns = self.get_clock().now().nanoseconds
                         if (now_ns - self._last_tick_end_ns) >= self._min_trigger_gap_ns and self._pair_gc is not None:
                             self._pair_gc.trigger()
             except Exception:  # noqa: BLE001 - 11 Dec: an ingest restart must not kill the wake-up thread for good
@@ -625,14 +663,19 @@ class WP3LivePerceptionNode(Node):
             if all(n in pos for n in jnames):
                 self._latest_q6 = [float(pos[n]) for n in jnames]
                 self._latest_drive = float(pos.get("drive_joint", 0.0))
+            if self._async is not None and len(self._async_joints) < 4096:
+                self._async_joints.append((s if s > 0 else now_s, list(js["position"])))
         for g in client.drain_gyro_samples():
             s = g["stamp_ns"] * 1e-9
             self.dwell_gate.push_imu_gyro(
                 s if s > 0 else now_s,
                 np.array([g["wx"], g["wy"], g["wz"]], dtype=np.float64),
             )
+            if self._async is not None and len(self._async_gyro) < 4096:
+                self._async_gyro.append((s if s > 0 else now_s, [g["wx"], g["wy"], g["wz"]]))
 
-    def _select_pair_shm(self, role: str, now_s: float, target_stamp_ns: int | None = None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    def _select_pair_shm(self, role: str, now_s: float, target_stamp_ns: int | None = None, *,
+                         meta_only: bool = False) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         client = self._shm_client
         if client is None:
             return None, {"status": "shm_not_configured"}
@@ -650,6 +693,8 @@ class WP3LivePerceptionNode(Node):
         )
         if meta is None:
             return None, {"status": "waiting_streams"}
+        if meta_only:
+            return self._select_meta_shm(role, now_s, client, cm_raw, meta)
         rgb_d, dep_d = client.copy_pair_arrays(meta)
         if rgb_d is None or dep_d is None:
             return None, {"status": "shm_torn_retry_drop"}
@@ -722,6 +767,211 @@ class WP3LivePerceptionNode(Node):
             except Exception as exc:  # noqa: BLE001 - health must never take the node down
                 tel["views_error"] = repr(exc)
         return tel
+
+    # ----------------------------------------------------------------- 11 Dec: opt-in async overlapped tick
+    def _start_async_tick(self, plane_max_offset_mm: float) -> None:
+        why = None
+        if not self._use_cpp_ingest:
+            why = "needs use_cpp_ingest:=true (the worker reads the C++ ingest SHM itself)"
+        elif self._mask_worker is not None or self._detector_worker is not None or self._boundary_worker is not None:
+            why = "needs advisory_mode off (mask/detector/boundary workers want pixels in the node)"
+        elif self._env_stitcher is not None:
+            why = "the in-node stitcher also needs pixels, including its timer mode"
+        elif self.calibration_check and self.calib_monitor.schedule != "inline":
+            why = "the selected calibration schedule needs the in-process path"
+        if why:
+            self.get_logger().warning(f"WP3_ASYNC_TICK=1 ignored: {why}; serial tick kept")
+            return
+        timeout_s = float(os.environ.get("WP3_ASYNC_TIMEOUT_S") or 1.0)
+        age_limit = float(os.environ.get("WP3_ASYNC_MAX_RESULT_AGE_S") or self.cfg.thresholds.max_age_s)
+        if not all(np.isfinite(x) and x > 0 for x in (timeout_s, age_limit, self.cfg.thresholds.max_age_s)):
+            raise ValueError("Async timeout and age limits must be finite and positive")
+        self._async_max_age_s = min(age_limit, self.cfg.thresholds.max_age_s)
+        self._async_gc = self.create_guard_condition(self._tick, callback_group=self._tick_cb_group)
+        try:
+            self._async = AsyncTickWorker(
+                shm_name=self._shm_client.shm_name, cfg=self.cfg, policy=self.policy,
+                calibration_check=self.calibration_check, plane_max_offset_mm=plane_max_offset_mm,
+                timeout_s=timeout_s,
+                on_result=self._async_gc.trigger, log=self.get_logger().info,
+            )
+        except Exception as exc:
+            self.destroy_guard_condition(self._async_gc)
+            self._async_gc = None
+            self._async_stats["fallback"] = "startup_failed"
+            self.get_logger().error(f"Async startup failed ({exc!r}), keeping serial ticks")
+            return
+        if self.pub_overlay_flag:
+            self.get_logger().warning("WP3_ASYNC_TICK=1: /wp3_live/overlay is not rendered (no pixels in the node); "
+                                      "use publish_overlay:=false")
+        self.get_logger().info(
+            f"WP3_ASYNC_TICK=1: overlapped tick worker starting (spawned child, SHM {self._shm_client.shm_name} "
+            f"read-only, timeout {timeout_s:.2f}s, max result age {self._async_max_age_s:.3f}s); "
+            "serial ticks until it is ready and after any failure")
+
+    def _select_meta_shm(self, role, now_s, client, cm_raw, meta):
+        """Async path: same selection/health as _select_pair_shm, but metadata only (no pixel copy)."""
+        sig = client.read_pair_signature(meta)
+        if sig is None:
+            return None, {"status": "shm_torn_retry_drop"}
+        # Do this before the watchdog, transforms or the temporal cache can consume bad input.
+        for key in ("h_rgb", "h_dep"):
+            reason = frame_drop_reason(meta.get(key), self.get_clock().now().nanoseconds, self._async_max_age_s)
+            if reason:
+                return None, {"status": reason}
+        h_rgb = int(meta["h_rgb"])
+        rx_rgb_ns = int(meta["rx_rgb_ns"])
+        health = self.watchdog.update(role, h_rgb, rx_rgb_ns * 1e-9, now_s, sig["rgb_sample"])
+        cam_profile = self.cfg.wrist if role == "wrist" else (self.cfg.third if role == "third" else self.cfg.side)
+        cam_args = (cm_raw.width, cm_raw.height, np.asarray(cm_raw.K, dtype=np.float64).reshape(-1),
+                    np.asarray(cm_raw.D, dtype=np.float64), cm_raw.frame_id or f"{role}_color_optical_frame",
+                    cam_profile.depth_scale_m)
+        frame_id = cam_args[4]
+        use_static_tf = (role != "wrist") or (not self._has_joint_states and self.static_tf_refresh_s is not None)
+        stamp_msg = None if use_static_tf else Time(nanoseconds=h_rgb).to_msg()
+        T_tc = self._lookup_mat(self.cfg.frame_id, frame_id, stamp_msg, static=use_static_tf,
+                                timeout_s=0.0 if use_static_tf else 0.002)
+        if role == "third" and T_tc is None:
+            return None, {"status": "missing_table_tf", "tf_valid": False}
+        if sig["rgb_hw"] != (cm_raw.height, cm_raw.width) or sig["depth_hw"] != sig["rgb_hw"]:
+            return None, {"status": "camera_info_shape_mismatch", "tf_valid": T_tc is not None}
+        sel = {"role": role, "meta": meta, "generation": client.producer_generation, "cam_args": cam_args, "T_tc": T_tc, "h_rgb": h_rgb,
+               "rx_rgb_ns": rx_rgb_ns, "h_dep": int(meta["h_dep"]), "rx_dep_ns": int(meta["rx_dep_ns"]),
+               "is_fresh": not health.stale, "is_frozen": health.frozen}
+        return sel, {
+            "status": "frozen" if health.frozen else ("stale" if health.stale else "ok"),
+            "stamp_ns": h_rgb,
+            "age_ms": round((now_s - h_rgb * 1e-9) * 1000.0, 2),
+            "rx_minus_hdr_ms": round((rx_rgb_ns - h_rgb) * 1e-6, 2),
+            "tf_valid": T_tc is not None,
+            "ingest": "cpp_shm_async",
+        }
+
+    def _async_submit(self) -> bool:
+        """Queue a new selection. False means submission failed and serial should resume."""
+        now_s = self._now_s()
+        calibration = self.cfg.calib_epoch
+        sels, health, views = [], {}, {}
+        target = None
+        for role in ("wrist", "side", "third"):
+            if role == "third" and not self.third_ns:
+                break
+            sel, health[role] = self._select_pair_shm(role, now_s, target, meta_only=True)
+            if sel is not None and (not sel["is_fresh"] or sel["is_frozen"]):
+                sel = None
+            sels.append(sel)
+            if sel is not None:
+                views[role] = sel
+                if role == "wrist":
+                    target = sel["h_rgb"]
+
+        # Never mix transforms or ring slots from two producer generations.
+        generation = self._shm_client.producer_generation
+        if calibration != self.cfg.calib_epoch or any(s["generation"] != generation for s in views.values()):
+            self._last_processed_pair = ()
+            return True
+        source = views.get("wrist") or views.get("side")
+        if source is None:
+            self._last_processed_pair = ()
+            return True
+        pair_sig = tuple(s["h_rgb"] if s is not None else -1 for s in sels)
+        health_sig = tuple(h["status"] for h in health.values())
+        if (pair_sig == self._last_processed_pair and health_sig == self._last_health_sig
+                and 0 <= now_s - self._last_pub_wall_s < 0.25):
+            return True
+        # The previous epoch's dwell verdict cannot qualify a transform for this exposure.
+        robot_stamp = source["h_rgb"]
+        links = (self._lookup_robot_links(self.cfg.frame_id, now_s, robot_stamp, stationary=False)
+                 if self.cfg.enable_robot_self_filter else None)
+        sent_mono_ns = time.monotonic_ns()
+        now_ns = self.get_clock().now().nanoseconds
+        stamps = {role: (s["h_rgb"], s["h_dep"]) for role, s in views.items()}
+        if any(frame_drop_reason(t, now_ns, self._async_max_age_s) for pair in stamps.values() for t in pair):
+            return True
+        epoch_id = self._epoch_id + 1
+        request = {
+            "req_id": epoch_id, "epoch_id": epoch_id, "calib_epoch": calibration,
+            "now_s": now_ns * 1e-9, "generation": generation, "robot_links": links, "robot_stamp_ns": robot_stamp,
+            "views": {role: {"meta": s["meta"], "cam": s["cam_args"], "T_tc": s["T_tc"],
+                              "is_fresh": s["is_fresh"], "is_frozen": s["is_frozen"]} for role, s in views.items()},
+            "health_roles": list(health), "joints": self._async_joints, "gyro": self._async_gyro,
+        }
+        if not self._async.submit(request):
+            return False
+        self._async_joints, self._async_gyro = [], []
+        self._last_processed_pair, self._last_health_sig = pair_sig, health_sig
+        self._last_pub_wall_s, self._epoch_id = now_s, epoch_id
+        self._async_ctx = {
+            "req_id": epoch_id, "epoch_id": epoch_id, "calib_epoch": calibration, "generation": generation,
+            "now_ns": now_ns, "now_s": now_ns * 1e-9, "sent_mono_ns": sent_mono_ns,
+            "cam_health": health, "sels": sels, "stamps": stamps,
+            "frame_stamp_ns": min(min(pair) for pair in stamps.values()),
+        }
+        return True
+
+    def _async_fallback(self, reason: str) -> bool:
+        """Discard both sides of the exchange and force selection for a fresh serial tick."""
+        worker, self._async = self._async, None
+        self._async_stats["fallback"] = reason
+        self._async_ctx = None
+        self._async_joints, self._async_gyro = [], []
+        self._last_processed_pair = ()
+        self._cached_robot_links = None
+        self.temporal_cache = EpochTemporalCache()
+        self.get_logger().error(f"Async worker failed ({reason}), resuming serial ticks")
+        worker.stop(timeout_s=0.1)
+        return False
+
+    def _async_tick_impl(self) -> bool:
+        """One selection in flight. A pending context cannot be replaced by a late result."""
+        worker = self._async
+        reason = worker.check()
+        if reason:
+            return self._async_fallback(reason)
+        if not worker.ready:
+            return False
+        tp = [("start", time.perf_counter_ns())]
+        start_ros_ns = self.get_clock().now().nanoseconds
+        gc_before = self._gc_pause_ns
+        self._drain_shm_aux()
+        tp.append(("drain_aux", time.perf_counter_ns()))
+        res = worker.take_result()
+        if res is None and self._async_ctx is not None:
+            return True  # the reader may have just received it; keep the matching context
+        ctx, self._async_ctx = self._async_ctx, None
+        tp.append(("take_result", time.perf_counter_ns()))
+        if not self._async_submit():
+            return self._async_fallback(worker.failed or "submit_failed")
+        tp.append(("select_submit", time.perf_counter_ns()))
+        if res is None or ctx is None:
+            return True
+        # Selection for N+1 can itself change calibration. Recheck N under the finish lock.
+        with self._finish_lock:
+            ctx.update(async_result=res, wrist_vi=None, side_vi=None, third_vi=None, ext_masks=None,
+                       side_fresh_ok=res["side_fresh_ok"], calib_rejected=res["calib_rejected"],
+                       tp=tp, gc_before=gc_before, start_ros_ns=start_ros_ns)
+            for role, status in res["view_status"].items():
+                ctx["cam_health"][role]["status"] = status
+            for role, diag in res["calib_diag"].items():
+                ctx["cam_health"][role]["calibration"] = diag
+            self._tick_finish(res["epoch"], ctx)
+        return True
+
+    def _async_drop(self, ctx, now_ns: int) -> bool:
+        client = self._shm_client
+        alive, info = client.check_health()
+        if not alive or info.get("producer_generation") != ctx["generation"]:
+            reason = "producer_changed"
+        else:
+            reason = async_result_drop_reason(ctx["async_result"], ctx, self.cfg.calib_epoch,
+                                              now_ns * 1e-9, self._async_max_age_s,
+                                              now_ns=now_ns, monotonic_ns=time.monotonic_ns())
+        if reason is None:
+            return False
+        self._async_stats["last_drop"] = reason
+        self._async_stats["dropped_age" if reason in ("too_old", "future_stamp", "missing_stamp")
+                          else "dropped_epoch"] += 1
+        return True
 
     def _cross_view_max_back_ns(self) -> int:
         # Cross-view pairing may pick an older complete pair only within the cross-view skew budget.
@@ -957,6 +1207,34 @@ class WP3LivePerceptionNode(Node):
         finally:
             self._tick_lock.release()
 
+    def _publish_tick_profile(self, ctx: dict[str, Any]) -> None:
+        """Called once by the same finish path as the corresponding scene."""
+        try:
+            tp = ctx["tp"]
+            start = tp[0][1]
+            end = time.perf_counter_ns()
+            last, self._last_tick_start_ns = self._last_tick_start_ns, start
+            stages = {tp[i][0]: round((tp[i][1] - tp[i - 1][1]) / 1e6, 3) for i in range(1, len(tp))}
+            stages["overlay_and_rest"] = round((end - tp[-1][1]) / 1e6, 3)
+            frames = {
+                role: {k: int(sel.get(k) or 0) for k in ("h_rgb", "rx_rgb_ns", "h_dep", "rx_dep_ns")}
+                for role, sel in zip(("wrist", "side", "third"), ctx["sels"]) if sel is not None
+            }
+            profile = {
+                "epoch_id": ctx["epoch_id"], "tick_start_ros_ns": ctx["start_ros_ns"],
+                "tick_total_ms": round((end - start) / 1e6, 3),
+                "tick_period_ms": None if last is None else round((start - last) / 1e6, 3),
+                "stages_ms": stages, "gc_pause_ms": round((self._gc_pause_ns - ctx["gc_before"]) / 1e6, 3),
+                "frames": frames,
+            }
+            if "async_result" in ctx:
+                res = ctx["async_result"]
+                profile.update({"async": True, "request_ros_ns": ctx["now_ns"], "child_ms": res["timings_ms"],
+                                "rtt_ms": res.get("rtt_ms"), "async_stats": {**self._async_stats, **self._async.stats}})
+            self.pub_tick_profile.publish(String(data=json.dumps(profile)))
+        except Exception as exc:  # profiling must not break perception
+            self.get_logger().warning(f"tick profile failed: {exc}", throttle_duration_sec=10.0)
+
     def _shm_collect_loop(self) -> None:
         """Lever 5: finish each epoch as soon as the worker returns it (tracker, publish, overlay)."""
         while not self._shm_stop_evt.is_set():
@@ -985,6 +1263,7 @@ class WP3LivePerceptionNode(Node):
             }
             try:
                 with self._finish_lock:
+                    ctx["tp"].append(("shm_wait", time.perf_counter_ns()))
                     self._tick_finish(epoch, ctx)
             except Exception as exc:
                 self.get_logger().error(f"[shm_tick] finish failed for epoch {epoch_id}: {exc!r}")
@@ -992,8 +1271,14 @@ class WP3LivePerceptionNode(Node):
     def _tick_impl(self) -> None:
         if self._shm_tick is not None and self._shm_tick.busy:
             return                             # worker still on the previous frame; pick the newest frame next tick
+        if self._async is not None and self._async_tick_impl():
+            return
+        _tp = [("start", time.perf_counter_ns())]
+        start_ros_ns = self.get_clock().now().nanoseconds
+        _gc_before = getattr(self, "_gc_pause_ns", 0)
         if self._use_cpp_ingest:
             self._drain_shm_aux()
+        _tp.append(("drain_aux", time.perf_counter_ns()))
         now_ns = self.get_clock().now().nanoseconds
         now_s = now_ns * 1e-9
         wrist_sel, wrist_h = self._select_pair("wrist", now_s)
@@ -1023,6 +1308,7 @@ class WP3LivePerceptionNode(Node):
         ):
             # Skip redundant compute only while frame stamps AND health state remain unchanged (< 0.25 s heartbeat)
             return
+        _tp.append(("select_pairs", time.perf_counter_ns()))
         self._last_processed_pair = pair_sig
         self._last_health_sig = health_sig
         self._last_pub_wall_s = now_s
@@ -1030,6 +1316,7 @@ class WP3LivePerceptionNode(Node):
         wrist_vi = self._decode_view(wrist_sel)
         side_vi = self._decode_view(side_sel)
         third_vi = self._decode_view(third_sel)
+        _tp.append(("decode_views", time.perf_counter_ns()))
         with self._stitch_state_lock:
             self._last_sels = {"wrist": wrist_sel, "side": side_sel, "third": third_sel}
 
@@ -1043,6 +1330,7 @@ class WP3LivePerceptionNode(Node):
                 gray_w = cv2.cvtColor(wrist_vi.rgb_img, cv2.COLOR_RGB2GRAY)
             dwell = self.dwell_gate.evaluate(wrist_vi.stamp_ns * 1e-9, gray_w)
 
+        _tp.append(("dwell", time.perf_counter_ns()))
         ext_masks = None
         if self._mask_worker is not None:
             m_res = self._mask_worker.poll_matching(self._epoch_id, self.cfg.calib_epoch, "global")
@@ -1060,6 +1348,7 @@ class WP3LivePerceptionNode(Node):
             if self.cfg.enable_robot_self_filter
             else None
         )
+        _tp.append(("robot_links_tf", time.perf_counter_ns()))
         # V3.2 (fault #10): a camera whose depth image disagrees with its calibration is not fused.
         calib_rejected: list[str] = []
         if self.calibration_check:
@@ -1078,10 +1367,12 @@ class WP3LivePerceptionNode(Node):
             wrist_vi = None if "wrist" in calib_rejected else wrist_vi
             side_vi = None if "side" in calib_rejected else side_vi
             third_vi = None if "third" in calib_rejected else third_vi
+        _tp.append(("calib_check", time.perf_counter_ns()))
         ctx = {
             "wrist_vi": wrist_vi, "side_vi": side_vi, "third_vi": third_vi, "cam_health": cam_health,
             "calib_rejected": calib_rejected, "ext_masks": ext_masks, "now_ns": now_ns, "now_s": now_s,
             "epoch_id": self._epoch_id, "calib_epoch": self.cfg.calib_epoch,
+            "tp": _tp, "gc_before": _gc_before, "sels": sels, "start_ros_ns": start_ros_ns,
         }
         if self._shm_tick is not None:
             if self._shm_tick.submit(wrist=wrist_vi, side=side_vi, third=third_vi, policy=self.policy, dwell=dwell,
@@ -1101,16 +1392,27 @@ class WP3LivePerceptionNode(Node):
             temporal_cache=self.temporal_cache,
             third=third_vi,
         )
+        _tp.append(("policy", time.perf_counter_ns()))
         with self._finish_lock:
             self._tick_finish(epoch, ctx)
 
     def _tick_finish(self, epoch, ctx: dict[str, Any]) -> None:
-        """Tracker update + publishing for one epoch (inline, or from the Lever 5 collector thread)."""
+        """One tracker and publisher for serial, shared-memory and asynchronous results."""
+        if ctx["calib_epoch"] != self.cfg.calib_epoch:
+            return
+        _tp = ctx["tp"]
+        async_result = ctx.get("async_result")
+        images_ok = async_result is None
         wrist_vi, side_vi, third_vi = ctx["wrist_vi"], ctx["side_vi"], ctx["third_vi"]
         cam_health, calib_rejected, ext_masks = ctx["cam_health"], ctx["calib_rejected"], ctx["ext_masks"]
         now_ns, now_s, epoch_id = ctx["now_ns"], ctx["now_s"], ctx["epoch_id"]
-        if self._shm_tick is not None:
-            now_s = self.get_clock().now().nanoseconds * 1e-9   # tracker ages are judged at hand-over time
+        if self._shm_tick is not None or async_result is not None:
+            handoff_ns = self.get_clock().now().nanoseconds
+            if async_result is not None and self._async_drop(ctx, handoff_ns):
+                return
+            now_s = handoff_ns * 1e-9
+        side_fresh_ok = (ctx["side_fresh_ok"] if async_result is not None else
+                         side_vi is not None and side_vi.is_fresh and not side_vi.is_frozen and side_vi.T_table_cam is not None)
         if calib_rejected:
             epoch.evidence_log["calibration_rejected"] = list(calib_rejected)
             if epoch.status == "no_valid_stream":
@@ -1120,7 +1422,6 @@ class WP3LivePerceptionNode(Node):
             if len(bbox) == 4 and (bbox[2] - bbox[0]) >= 16 and (bbox[3] - bbox[1]) >= 16:
                 self._mask_worker.submit(epoch_id, wrist_vi.stamp_ns, self.cfg.calib_epoch, "global", wrist_vi.rgb_img, bbox)
 
-        side_fresh_ok = side_vi is not None and side_vi.is_fresh and not side_vi.is_frozen and side_vi.T_table_cam is not None
         tracks = self.tracker.update(
             epoch.poses,
             epoch.pose_sources,
@@ -1131,6 +1432,7 @@ class WP3LivePerceptionNode(Node):
             free_space=epoch.free_space,
         )
 
+        _tp.append(("mask_submit_tracker", time.perf_counter_ns()))
         if self.third_ns:
             cam_health["third"]["cut_status"] = epoch.evidence_log.get("third_cut_status", "unavailable")
             cam_health["third"]["cut_verdicts"] = epoch.evidence_log.get("third_cut_verdicts", {})
@@ -1199,8 +1501,11 @@ class WP3LivePerceptionNode(Node):
                     self._last_gpu_telemetry["boundary_backend"] = bnd_res.get("backend", "none")
                     self.pub_boundaries.publish(String(data=json.dumps(bnd_res)))
 
+        _tp.append(("stitch_advisory", time.perf_counter_ns()))
         # V3.1: stamp publication after compute, so publish - observation shows the real processing delay
         # (tick start is kept separately as tick_start_ns in the health message).
+        if ctx["calib_epoch"] != self.cfg.calib_epoch:
+            return
         publish_ns = self.get_clock().now().nanoseconds
         payload = build_atomic_scene_payload(
             epoch,
@@ -1211,7 +1516,12 @@ class WP3LivePerceptionNode(Node):
             code_hash=self.code_hash,
             camera_health=cam_health,
         )
-        self.pub_scene.publish(String(data=json.dumps(payload)))
+        scene_msg = String(data=json.dumps(payload))
+        if async_result is not None and self._async_drop(ctx, self.get_clock().now().nanoseconds):
+            return
+        self.pub_scene.publish(scene_msg)
+        if async_result is not None:
+            self._async_stats["published"] += 1
         self.pub_health.publish(String(data=json.dumps({
             "epoch_id": epoch_id,
             "tick_start_ns": now_ns,
@@ -1230,11 +1540,14 @@ class WP3LivePerceptionNode(Node):
             },
         })))
 
+        _tp.append(("json_scene_health_publish", time.perf_counter_ns()))
         header = Header(frame_id=self.cfg.frame_id, stamp=self.get_clock().now().to_msg())
         self._publish_detections(header, tracks)
+        _tp.append(("detections_publish", time.perf_counter_ns()))
         self._publish_markers(header, tracks, epoch)
+        _tp.append(("markers_publish", time.perf_counter_ns()))
 
-        if self.pub_overlay_flag:
+        if self.pub_overlay_flag and images_ok:
             need_save = self._io_writer is not None and self.save_dir is not None and (epoch_id % 15 == 1 or epoch_id <= 3)
             need_pub = self.pub_overlay.get_subscription_count() > 0
             ov_args = (
@@ -1268,8 +1581,11 @@ class WP3LivePerceptionNode(Node):
             elif epoch_id % 15 == 0:
                 gc.collect(0)
         self._last_tick_end_ns = self.get_clock().now().nanoseconds
+        self._publish_tick_profile(ctx)
 
     def _publish_detections(self, header: Header, tracks) -> None:
+        if self._lever_skip_unsub and self.pub_detections.get_subscription_count() == 0:
+            return
         arr = Detection3DArray(header=header)
         for tr in tracks:
             if tr.state not in ("MEASURED", "DISPLACED"):
@@ -1291,6 +1607,8 @@ class WP3LivePerceptionNode(Node):
         self.pub_detections.publish(arr)
 
     def _publish_markers(self, header: Header, tracks, epoch) -> None:
+        if self._lever_skip_unsub and self.pub_markers.get_subscription_count() == 0:
+            return
         arr = MarkerArray()
         clr = Marker(header=header, action=Marker.DELETEALL)
         arr.markers.append(clr)
@@ -1336,6 +1654,15 @@ class WP3LivePerceptionNode(Node):
         self.pub_markers.publish(arr)
 
     def destroy_node(self) -> bool:
+        callback = getattr(self, "_profile_gc_callback", None)
+        if callback is not None and callback in gc.callbacks:
+            gc.callbacks.remove(callback)
+        if getattr(self, "_async", None) is not None:
+            self._async.stop()
+            self._async = None
+        if getattr(self, "_async_gc", None) is not None:
+            self.destroy_guard_condition(self._async_gc)
+            self._async_gc = None
         if getattr(self, "_shm_stop", None) is not None:
             self._shm_stop.set()
         if getattr(self, "_shm_watcher_thread", None) is not None:
