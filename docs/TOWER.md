@@ -2,6 +2,14 @@
 
 The first example is an offline replay of one recorded game of Free Play. The simulation below tests different moves. The [V3 demo](../README.md#run-the-synthetic-demo) tests a different question about touching blocks.
 
+![Three camera views and a model of six pulls from the tower. Five positions settle on top. The last stays purple because the release is unclear.](../media/tower-memory-full.gif)
+
+[Full resolution MP4](../media/tower-memory.mp4) · [Short three-camera GIF](../media/tower-memory.gif) · [Frame times for the placements](evidence/settling.csv)
+
+Watch the gaps as the hand comes back. Red means a camera saw the gap. Amber means the tracker inferred it. Purple is a position still being checked. The [first five placements](evidence/settling.csv) turn green. The last stays purple because I can’t tell when the fingers let go.
+
+The model starts from an assumed full tower. It remembers occupied positions. It can’t prove that the block in your hand is the one that came out of a particular slot.
+
 ## Follow one move
 
 At [140.2 seconds](evidence/inventory.csv) the tracker starts with a provisional count of 54 blocks. The cameras couldn’t confirm whether the hand was empty. That starting count matters. It lets me account for a hidden move even when the camera can’t see every face. Starting halfway through a game would need a different check.

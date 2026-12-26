@@ -1,6 +1,6 @@
 # What the data files contain
 
-The [results guide](../RESULTS.md) links to lab reports and the original replay notes. These small tables let readers recount the claims that rely on offline development. The camera recordings stay private. The tables contain no pictures.
+The [results guide](../RESULTS.md) links to lab reports and the original replay notes. These small tables let readers recount the claims that rely on offline development. The raw recordings stay private. The [tower replay](../TOWER.md) and [stationary clip](../RESULTS.md#three-touching-blocks) show selected views.
 
 | File | Kind and source | Selection and limits |
 |---|---|---|

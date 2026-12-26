@@ -17,6 +17,12 @@ If a block stays still, how much does the reported position move? I can answer t
 | Simulation · [frozen source tracker](evidence/transfer-scores.csv) | Of 240 single pulls, 106 right, two wrong and 132 unanswered, including provisional answers. | New simulated scenes. The [landing check](TOWER.md#how-often-did-it-answer-on-new-simulated-moves) used separate development cases. |
 | Recording · [Composite comparison](evidence/depth.csv) | Three depth builds each fitted no positions on the same 16 selected stable groups. | Part of a larger recording with some fitted positions. [What failed](FAILURES.md). |
 
+## Three touching blocks
+
+![Wrist and tripod views of three touching blocks, with a separate outline and track number for each](../media/wp3-three-touching-blocks.gif)
+
+*Recorded lab footage. The [V2 replay](../VERIFICATION.md#replay-and-synthetic-checks) shows where the detector split the surface. This is a separate clip from the tuning result above.*
+
 ## Reproduce the synthetic table
 
 Use [the README commands](../README.md#run-the-synthetic-demo). The [generator](../versions/v3/scripts/run_printed_jenga_suite.py#L163-L264) makes wrist and side views. The [checker](evidence/check.py) compares each output with the [case-by-case reference](evidence/synthetic.csv), ignoring timings.
