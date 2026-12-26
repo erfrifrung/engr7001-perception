@@ -66,6 +66,21 @@ On Apple silicon with Python 3.12, the [offline commands](../README.md#run-the-s
 
 Two [strict expected failures](../versions/v3/tests/test_v31_solver.py#L82-L101) document a half-hidden slab and a floating block-sized object that can be mistaken for blocks. The [test fixture requirement](../versions/v3/tests/test_golden_parity.py#L217-L224) makes missing recording coverage explicit.
 
+## How an extra prediction affects the score
+
+The [calibration simulator](../versions/v3/bench/error_budget.py) changes the camera transform and depth readings in rendered scenes. The [notebook](../versions/v3/colab/wp3_error_budget.ipynb) requires a full commit ID. It keeps results local unless you opt into Drive.
+
+Give the detector one block and let it publish the right pose twice. One pose matches the block. The other is a false positive. The [regression test](../versions/v3/tests/test_error_budget.py) checks that the rate per published pose is one out of two, even though the rate per matched pose is one out of one.
+
+From `versions/v3` after [setting up the demo](../README.md#run-the-synthetic-demo), try a small run.
+
+```bash
+python3 -m pytest -q -rs tests/test_error_budget.py
+python3 bench/error_budget.py --trials 2 --workers 1 --out results/example/error_budget.jsonl
+```
+
+A repeat with the same settings skips successful trials and retries failures. The [summary](../versions/v3/bench/error_budget.py#L290-L327) separates failed attempts from trials still missing a result. A blank tolerance means the simulated cases did not support a limit. This small run only checks that the code works.
+
 ## Earlier evidence
 
 | Type | Source | Use |
