@@ -1,4 +1,6 @@
-# WP3 perception V3 / V3.1 / V3.2
+# WP3 perception · V3 to V3.2 development notes
+
+This page records earlier milestones. Start with the [offline example](../../README.md#run-the-synthetic-demo) or [C++ guide](../../docs/CPP.md) for the December code.
 
 V3 = the V2 three-view candidate + the M4 fixes + the V3 region stage (`wp3_live/tiling.py`, `wp3_live/v3_regions.py`), CPU fast paths, the V3 tracker options and an optional async mask scheduler (`wp3_live/mask_scheduler.py`). The scene contract is unchanged (`wp3_scene_observation_v2.1`). The original V3 report (M4, synthetic) is not in this repository.
 

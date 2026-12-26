@@ -3,7 +3,7 @@
 
 Usage on the Ubuntu 24.04 AMD Radeon RX 7650 GRE machine:
   # 1) Install ultralytics + mobileclip inside your ROCm venv (once):
-  /home/engr7001/wp3-lab-staging/gpu-check/.venv/bin/pip install -U ultralytics
+  "${WP3_ROCM_VENV:-$HOME/wp3-lab-staging/gpu-check/.venv}/bin/pip" install -U ultralytics
 
   # 2) Download yoloe-26s-seg.pt, benchmark ROCm HIP inference, and write manifest:
   python3 versions/v3/scripts/prepare_yoloe_rocm.py --model yoloe-26s-seg.pt --out-dir ~/wp3_models

@@ -1,5 +1,7 @@
 # Setup and replay
 
+For the current V3 code use the [offline quickstart](README.md#run-the-synthetic-demo). The examples below cover the earlier snapshots too.
+
 The live overlays target Ubuntu 24.04 and ROS 2 Jazzy. The detector uses Python, NumPy, SciPy and OpenCV. The ROS package uses ROS image, geometry, vision, marker and TF messages and cv_bridge. The RealSense camera drivers and RViz are separate dependencies.
 
 ## Run the included synthetic comparison

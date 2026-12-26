@@ -1,6 +1,7 @@
 """Regression & parity tests for Tier-C C++17 core, SHM client contract, and out-of-process advisory worker."""
 from __future__ import annotations
 
+from importlib.util import find_spec
 import os
 import signal
 import time
@@ -33,6 +34,10 @@ def _make_synth_scene(W: int = 640, H: int = 480):
 
 
 def test_cpp_core_bit_exact_parity_and_edge_cases(monkeypatch):
+    # A present but broken extension must still fail the required import below.
+    required = cpp_core_status()["mode"] in ("required", "strict", "on")
+    if not required and find_spec("wp3_live._wp3_cpp_core") is None:
+        pytest.skip("C++ extension absent. On Linux run bash cpp/build_cpp_core.sh from versions/v3")
     cam, T_w, rgb, dep = _make_synth_scene()
     roi_min = (-0.20, -0.15, -0.02)
     roi_max = (0.20, 0.15, 0.25)

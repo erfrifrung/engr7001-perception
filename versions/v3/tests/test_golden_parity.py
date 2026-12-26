@@ -44,23 +44,10 @@ GOLDEN_PATH = Path(__file__).resolve().parent / "golden_baseline_v2.json"
 # golden is V2 output, not ground truth, so neither order is shown to be more accurate here.
 GOLDEN_V31_BAG_PATH = Path(__file__).resolve().parent / "golden_bag_12nov_v31_frontend.json"
 REQUIRE_BAG = os.environ.get("WP3_REQUIRE_GOLDEN_BAG", "").strip() in ("1", "true", "yes")
-_DEFAULT_WSL_BAG = Path("/mnt/c/Users/CEX/Documents/ChatGPT/7001/output/WP3-Lab-Recordings/Recordings/three_cam_demo_bag/three_cam_demo_bag_0.db3")
-
-
-def _resolve_baseline_bag() -> Path:
-    candidates: list[Path] = []
-    env_bag = os.environ.get("WP3_GOLDEN_BAG_PATH", "").strip()
-    if env_bag:
-        candidates.append(Path(env_bag))
-    candidates.append(_DEFAULT_WSL_BAG)
-    candidates.append(Path.home() / "wp3-lab-staging/three_cam_demo_bag/three_cam_demo_bag_0.db3")
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return _DEFAULT_WSL_BAG
-
-
-BAG_BASELINE_PATH = _resolve_baseline_bag()
+# Use an explicit local path on WSL or any other host. No developer-specific paths.
+_DEFAULT_BAG = Path.home() / "wp3-lab-staging/three_cam_demo_bag/three_cam_demo_bag_0.db3"
+_bag_override = os.environ.get("WP3_GOLDEN_BAG_PATH", "").strip()
+BAG_BASELINE_PATH = Path(_bag_override).expanduser() if _bag_override else _DEFAULT_BAG
 BAG_CFG_PATH = IMPL_ROOT / "ros2_ws/src/wp3_live_perception/config/historical_props_12nov.json"
 
 SYN_POLICIES = ("whole_partition_mv", "merged_corroborated", "merged_wrist_rgb", "generic_watershed")
@@ -232,7 +219,7 @@ def _require_bag() -> None:
     if not BAG_BASELINE_PATH.is_file():
         if REQUIRE_BAG:
             pytest.fail(f"WP3_REQUIRE_GOLDEN_BAG is set but the 12 Nov bag is missing: {BAG_BASELINE_PATH}")
-        pytest.skip(f"12 Nov baseline bag not present ({BAG_BASELINE_PATH}); set WP3_GOLDEN_BAG_PATH, "
+        pytest.skip("12 Nov baseline bag unavailable. Set WP3_GOLDEN_BAG_PATH, "
                     "or WP3_REQUIRE_GOLDEN_BAG=1 to make this a failure")
 
 

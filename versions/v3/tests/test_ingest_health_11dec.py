@@ -1,7 +1,7 @@
 """11 Dec 2026: C++ ingest readiness from shared memory (tripod missing at start-up) and the flaky-test fix.
 
 A tiny C++ producer built from the real ``wp3_ingest_shm.hpp`` writes the segment, so the Python offsets are
-checked against the compiler's layout, not against a hand-written copy. Skipped when g++ is missing.
+checked against the compiler's layout, not against a hand-written copy. Requires Linux shared memory and a C++ compiler.
 """
 from __future__ import annotations
 
@@ -78,6 +78,8 @@ int main(int argc, char** argv) {
 
 @pytest.fixture(scope="module")
 def producer(tmp_path_factory):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("The ingest client opens Linux /dev/shm segments and the producer links librt")
     cxx = shutil.which("g++") or shutil.which("c++")
     if cxx is None:
         pytest.skip("no C++ compiler")

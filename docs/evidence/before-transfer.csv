@@ -1,0 +1,12 @@
+kind,memory,noise_seed,yaw_deg,lower_index_one_based,actual_count,remembered_count
+synthetic,StackMemory,,,1,9,10
+synthetic,StackMemory,,,2,9,10
+synthetic,StackMemory,,,3,9,10
+synthetic,StackMemory,,,4,9,10
+synthetic,StackMemory,,,5,9,10
+synthetic,StackMemory,,,6,9,10
+simulation,RobustTower,9101,22,5,9,10
+simulation,RobustTower,9102,45,2,9,10
+simulation,RobustTower,9103,10,4,9,10
+simulation,RobustTower,9104,60,1,9,10
+simulation,RobustTower,9105,33,3,9,10

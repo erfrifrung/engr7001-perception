@@ -2,7 +2,7 @@
 // Lock-free multi-slot POSIX Shared Memory layout between native C++ wp3_cpp_ingest
 // and Python wp3_live_node (plus parallel out-of-process stitcher / advisory workers).
 //
-// Safety contract (Astra-hardened):
+// Shared memory safety contract:
 // - Versioned magic + layout_version + total_bytes + producer_generation nonce.
 // - Per-slot monotonic even/odd sequence counter (odd = write in progress, even = published).
 // - 4-slot ring per camera RGB and Depth stream so the writer rotates away from the

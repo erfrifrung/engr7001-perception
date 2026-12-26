@@ -1,4 +1,4 @@
-# Astra red-team audit: calibration, 180° yaw symmetry and envelope geometry
+# Calibration, 180° yaw symmetry and envelope geometry
 
 **Scope.** `engr7001-digital-twin` `main` at `2e774b4` (v8.3 plus the wrist-mount port) and `engr7001-perception`
 `v4-gpu-twin-v6` at `308f663`. Audited 2 Dec 2026 in a cloud container with no ROS 2, no GPU and no cameras. Every

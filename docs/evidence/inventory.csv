@@ -1,0 +1,8 @@
+seconds,tower,hand,table,unlocated,warning,seen_empty,inferred_empty,unresolved
+140.2,54,0,0,0,False,,,
+167.0,54,0,0,0,False,R5S1 R7S1,R4S2,R3S2/R12S1
+167.5,54,0,0,0,False,R5S1 R7S1,R4S2 R3S2,
+177.2,54,0,0,0,True,R5S1 R7S1,R4S2 R3S2 R8S1,
+178.0,53,1,0,0,True,R5S1 R7S1,R4S2 R3S2 R8S1 R14S2,
+178.2,53,1,0,0,True,R5S1 R7S1 R14S2,R4S2 R3S2 R8S1,
+179.9,53,1,0,0,True,R5S1 R7S1 R14S2,R4S2 R3S2 R8S1,

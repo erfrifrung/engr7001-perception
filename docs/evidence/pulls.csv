@@ -1,0 +1,7 @@
+pull,visual_start_s,visual_end_s,visual_source,decision_s,rank_one,runner_up,largest_patch_change,initial_basis,movement_cue
+A,141.5,142.27,R5S1,142.9,R5S1,R4S2,R5S1,seen empty,removed
+B,145,146.47,R7S1,147.1,R7S1,R18S2,R18S2,seen empty,removed
+C,150.7,152.3,R4S2,154.6,R4S2,R18S1,R4S2,from count,doubtful
+D,164.87,165.5,R3S2,167.0,R3S2,R12S1,R12S1,one of these is empty,doubtful
+E,169.4,170.3,R8S1,171.6,R8S1,R18S2,R18S2,from count,doubtful
+F,177.1,177.9,R14S2,177.9,R14S2,R12S2,R14S2,from count,doubtful

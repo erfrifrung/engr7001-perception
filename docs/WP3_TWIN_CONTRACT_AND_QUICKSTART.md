@@ -93,10 +93,10 @@ cd ~/digital_twin_v5 && sg render -c "bash twin.sh --real --live --perception hy
 | 4 Dec Lab (`1b029d3` / `v9.4`) | `dwell_gate` lock, ROI-first point budget + `WP3_STITCH_*`, decoupled `WP3_STITCH_HZ` timer, per-camera RANSAC levelling, multi-view agreement, board support surface, object permanence, `scene3d._cleanCloud()`, `MultiThreadedExecutor(4)`, `cal_pose()` | **Merged & Verified** |
 | 8 Dec Hardened (`lab_8dec` + review) | Out-of-process `stitch_process.py` (thread-safe `AutoStitchWorker._lock`, zero pipe FD leaks, lazy parent GPU init), safe `wooden_cubes_live.json`, `_reacquire()` occluded-filter fix, AABB-culled `near_segments`, GUI Objects row / folded logs / stale & advisory-off badge / `?` help, `test_twin_grasp.py` pytest fix | **Merged & Verified** |
 
-### Offline / WSL ROS 2 Jazzy Verified Tonight (`ROS_DOMAIN_ID=88`, Intel i7-1185G7)
+### Offline / WSL ROS 2 Jazzy Verified on 8 December (`ROS_DOMAIN_ID=88`, Intel i7-1185G7)
 
 - **WP3 full suite:** 156 passed, 2 skipped, 3 xfailed (incl. real-ROS `test_stitch_decoupled.py`, `test_v32_node_calibration.py`, `test_ros2_display_node.py`, `test_stitch_process.py` (incl. mid-run `SIGKILL` fallback + zero FD leak + `advisory_mode=off` zero child processes + `dwell_gate` concurrency stress).
-- **Twin full suite:** **132 passed, 2 skipped, 1 xfailed** (zero failures across Tier-1 safety, depth regressions, 11 depth phantom/permanence/slide/hybrid tests, calibration session/fallback, scene-bridge pose-age, Astra red-team Monte Carlo, and offline suites; `etee_hold.py` diff empty).
+- **Twin full suite:** **132 passed, 2 skipped, 1 xfailed** (zero failures across Tier-1 safety, depth regressions, 11 depth phantom/permanence/slide/hybrid tests, calibration session/fallback, scene-bridge pose-age, calibration Monte Carlo, and offline suites; `etee_hold.py` diff empty).
 - **Combined WP3 ↔ Twin live ROS 2 Jazzy gate:** 25/25 active observations received with `unknown_age_active = 0`, stale-pose guard verified, mid-run `SIGKILL` of stitch child switched seamlessly to thread fallback (15 additional clouds published post-kill, zero lost tracks), and `/wp3_live/health` propagated cleanly to `twin_gui_server.run_summary()`.
 - **Real 2 Dec lab bag parity (`raw_20261202_201409_0.db3`, 6 s window, 59 synced 2-cam sets, 12 parity sets checked):** Out-of-process stitcher matched in-process stitcher with **`max_xyz_diff_m = 0.0`**, identical RGB & per-view counts (~43,977 pts/frame), and **15.88 ms** median IPC overhead.
 

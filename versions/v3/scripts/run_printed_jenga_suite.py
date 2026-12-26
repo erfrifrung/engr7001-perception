@@ -1,4 +1,4 @@
-"""Printed 75x25x15 mm synthetic benchmark & physical metrology suite (step, flush, stripe, rotated square, lower slots)."""
+"""Printed 75x25x15 mm simulation suite (step, flush, stripe, rotated square, lower slots)."""
 from __future__ import annotations
 
 import argparse
@@ -161,7 +161,7 @@ def render_synthetic_scene(
 
 
 def build_printed_scenarios():
-    """Construct the complete printed-Jenga physical validation suite."""
+    """Build simulated controls with known geometry and designed ambiguities."""
     H = 0.015
     return [
         {
@@ -309,9 +309,14 @@ def main() -> None:
                 cv2.imwrite(str(ov_dir / f"{sc['name']}__{pol}.png"), ov)
 
     summary_lines = [
-        "# Synthetic Printed-Jenga (75x25x15 mm) Physical Benchmark",
+        "# Synthetic printed-block scenes (75 × 25 × 15 mm nominal blocks)",
         "",
-        "| Policy | Correct Outcomes (/9) | False-Confident Negatives/Headings | Abstentions | Median / P95 ms |",
+        "Scores cover simulated counts, refusals and selected headings. A refusal can pass a negative case.",
+        "Columns overlap. The scorer checks count and heading even in the obscured-ends scene.",
+        "Timings cover the perception call through verification on this machine.",
+        "See docs/RESULTS.md in the repository for the evidence and limits.",
+        "",
+        "| Policy | Scored correct | Flagged split or heading | Scenes with unresolved groups | Median / p95 ms |",
         "|---|---:|---:|---:|---:|",
     ]
     for pol, rows in results.items():

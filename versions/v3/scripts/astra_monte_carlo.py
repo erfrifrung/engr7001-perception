@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Astra red-team Monte Carlo for WP3 perception (pure Python: no ROS, no GPU; rclpy is stubbed for imports only).
+"""Calibration Monte Carlo for WP3 perception (pure Python: no ROS, no GPU; rclpy is stubbed for imports only).
 
 Each experiment attacks one claim WP3's poses depend on and prints measured numbers; the twin repository's
 docs/ASTRA_AUDIT_REPORT.md quotes them. Deterministic (fixed seeds).

@@ -1,0 +1,5 @@
+memory,input,moves,matched_during_lift,matched_after_landing
+StackMemory,no_signs,6,0,6
+StackMemory,hand_only,6,6,6
+RobustTower,no_signs,6,0,6
+RobustTower,hand_only,6,6,6
