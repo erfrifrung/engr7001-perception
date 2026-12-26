@@ -8,7 +8,7 @@ I work on perception for Lancaster’s ENGR7001 Project 7. The wrist camera look
 
 *Offline replay of the 17 December game. Red marks a gap the cameras saw. Amber marks one the tracker inferred. Green shows a position it saved on top.*
 
-[All six pulls · 41-second GIF](docs/TOWER.md) · [Full resolution MP4](media/tower-memory.mp4) · [Run the example](#run-the-synthetic-demo) · [Results](docs/RESULTS.md) · [Where it fails](docs/FAILURES.md)
+[All six pulls · 41-second GIF](docs/TOWER.md) · [Full resolution MP4](media/tower-memory.mp4) · [Digital twin](#the-same-three-blocks-from-two-angles) · [Run the example](#run-the-synthetic-demo) · [Results](docs/RESULTS.md) · [Where it fails](docs/FAILURES.md)
 
 ## Run the synthetic demo
 
@@ -26,6 +26,20 @@ python3 ../../docs/evidence/check.py results/example/printed_jenga_report.json
 Open the two images starting with `intact_2_false_stripes` in `results/example/overlays/`. It’s [one solid slab with two painted lines](docs/RESULTS.md#reproduce-the-synthetic-table). The wrist view alone gives three blocks. With the side check on, the detector leaves the patch unresolved.
 
 The last command checks the output against the [saved results for six methods on nine scenes](docs/RESULTS.md#reproduce-the-synthetic-table). To run the tests from `versions/v3`, use `python3 -m pytest -q -rs tests`. [What gets skipped and why](docs/RESULTS.md#offline-checks).
+
+## The same three blocks from two angles
+
+I used a 12 November lab recording for these views. The dots show the table and blocks in 3D, with the colour reconstructed offline. The orange boxes show where the detector put each block.
+
+**Front view** · The xArm 6 is shown in its home pose for reference.
+
+[![Front view of the xArm 6 above the recorded point cloud. Orange boxes mark B01, B02 and B03 around the calibration board.](media/wp3-twin-front.png)](media/wp3-twin-front.png)
+
+**Top view** · Look at the angle of B02 against the checkerboard. For B03, the display shows depth support from just the tripod and third camera.
+
+[![Top view of the same point cloud. B03 is on the left, B01 on the right and B02 sits at an angle below the checkerboard.](media/wp3-twin-top.png)](media/wp3-twin-top.png)
+
+The positions are relative to the table. I still need to check the alignment with the robot base before using them for a pick. [What goes to the twin](docs/TEAMMATES.md)
 
 ## What the cameras measured
 

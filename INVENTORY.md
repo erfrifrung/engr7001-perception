@@ -9,6 +9,7 @@
 | Wrist-only and heightmap prototypes | Selected offline source and tests from the 18 November development work and read-only bag/projection helpers from the 12 November analysis. Historical paths and relative references in the prototype code describe the original workspace; the associated recordings and labels stay with that workspace. |
 | [Tower replay](docs/TOWER.md) | Short and full GIFs and the MP4 show three synchronised views of the 17 December game alongside remembered positions. The original captures stay private. |
 | Recorded replay GIF | Cropped wrist and tripod views with the V2 perception and tracking overlay, generated from a short stationary lab segment. The source bag and full capture stay private. |
+| [12 November point cloud](README.md#the-same-three-blocks-from-two-angles) | [Front](media/wp3-twin-front.png) and [top](media/wp3-twin-top.png) views of the same lab capture with reconstructed colour. The displayed arm is a home reference. |
 | Stationary baseline overview image | Three-camera stationary baseline still showing wrist, tripod and third RGB views, published WP3 `jenga_table` poses (`B01`–`B03`), and a separate illustrative WP2 xArm 6 reference view. |
 | Twin-facing additions | Shadi’s handoff identifies the standalone `fit_table_tf.py`, `wp3_table_tf.py`, `wp3_link.py`, `wp3_scene_bridge.py` and `test_wp3_offline.py` as WP3 additions to Hazem’s twin. Includes the WP3 RViz display configuration. |
 
