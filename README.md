@@ -26,12 +26,4 @@ The positions are relative to the table. I still need to check the alignment wit
 - **Recording.** The earlier detector counted [three touching blocks in 135 of 141 frames](docs/RESULTS.md#front-page-results) and was unsure in the other six. I used that clip for tuning. [Watch a separate stationary replay](docs/RESULTS.md#three-touching-blocks).
 - **Software test.** The twin received [all 25 active observations](docs/RESULTS.md#front-page-results). We still need to measure how old a position is when the controller actually uses it.
 
-## Tower tracker · offline development on one recorded game
-
-If I add a block on top and keep its old position as well, I’ve counted it twice. The hard part is working out which position to clear.
-
-For the [tower replay](docs/TOWER.md) I start with a full set and keep track of what’s in the tower, in the hand and on the table. The tracker uses saved detections and changes in the side views to work out which slot emptied.
-
-Its first choice matched [all six reference labels](docs/TOWER.md#which-source-ranked-first) on the game used for development. Choosing the slot with the biggest image change matched three. There’s no separate human move log for this game, and the last release is unclear. In a [separate simulation](docs/TOWER.md#how-often-did-it-answer-on-new-simulated-moves) the tracker left over half the single pulls unanswered. The tower replay runs separately from the demo.
-
 [What goes to the twin](docs/TEAMMATES.md) · [How it works](docs/HOW_IT_WORKS.md) · [Which version to run](versions/README.md) · [C++ build](docs/CPP.md) · [Changelog](CHANGELOG.md) · [All guides](docs/README.md)
