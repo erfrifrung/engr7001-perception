@@ -1,8 +1,4 @@
-# Evidence and limits
 
-If a block stays still, how much does the reported position move? I can answer that from the camera logs. To tell you how far the position is from the real block, I still need an independent measurement in the robot’s frame.
-
-## Front-page results
 
 | Evidence | What was measured | What it can establish |
 |---|---|---|
