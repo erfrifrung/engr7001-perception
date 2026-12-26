@@ -7,6 +7,7 @@
 | V1 and V2 | The original separate `WP3-Live-Implementation` and `WP3-Live-Implementation-v2` development folders. Includes source, ROS 2 overlays, algorithm presets, launch and replay scripts and tests. |
 | Both three-view snapshots | Shadi’s initial WP3 handoff and the expanded handoff copy. Archived separately because the expanded copy changes three-view verification, overlay, replay and tests. |
 | Wrist-only and heightmap prototypes | Selected offline source and tests from the 18 November development work and read-only bag/projection helpers from the 12 November analysis. Historical paths and relative references in the prototype code describe the original workspace; the associated recordings and labels stay with that workspace. |
+| [Tower replay](docs/TOWER.md) | Short and full GIFs and the MP4 show three synchronised views of the 17 December game alongside remembered positions. The original captures stay private. |
 | Recorded replay GIF | Cropped wrist and tripod views with the V2 perception and tracking overlay, generated from a short stationary lab segment. The source bag and full capture stay private. |
 | Stationary baseline overview image | Three-camera stationary baseline still showing wrist, tripod and third RGB views, published WP3 `jenga_table` poses (`B01`–`B03`), and a separate illustrative WP2 xArm 6 reference view. |
 | Twin-facing additions | Shadi’s handoff identifies the standalone `fit_table_tf.py`, `wp3_table_tf.py`, `wp3_link.py`, `wp3_scene_bridge.py` and `test_wp3_offline.py` as WP3 additions to Hazem’s twin. Includes the WP3 RViz display configuration. |
@@ -15,7 +16,7 @@ V1 draws on the earlier WP3 heightmap and RGB seam experiments, as well as geome
 
 ## Project credits
 
-Shadi Hamadamin leads WP3 and worked with Hazem on the perception interface. The commit history includes the original author, co-author and assistance credits. The [tower comparison](docs/TOWER.md) explains how the reference labels were produced and where the comparison falls short.
+Shadi Hamadamin leads WP3 and worked with Hazem on the perception interface. The [original revisions](https://github.com/erfrifrung/engr7001-perception/commits/review-publication/) preserve the author and co-author records. See the [dated project statement](docs/portfolio_pack/ETHICS_PRIVACY_SECURITY_SAFETY.md) for attribution. The [tower comparison](docs/TOWER.md) explains how the reference labels were produced and where the comparison falls short.
 
 ## Original upstream
 

@@ -1,10 +1,11 @@
 # Changelog
 
-The [version map](versions/README.md) explains which snapshot to run. The [results](docs/RESULTS.md) give the dates and conditions of the experiments. Earlier entries below link to the commits in this branch’s history.
+The [version map](versions/README.md) explains which snapshot to run. The [results](docs/RESULTS.md) give the dates and conditions of the experiments. Earlier entries link to the [original source revisions](https://github.com/erfrifrung/engr7001-perception/commits/review-publication/).
 
 ## 26 December 2026 · Visitor guide and offline checks
 
 - Added the [demo](README.md#run-the-synthetic-demo), its [saved outputs](docs/evidence/synthetic.csv), [C++ checks](docs/CPP.md) and [Ubuntu workflow](.github/workflows/offline.yml). The example runs without a robot or a ROS installation.
+- Added a [three-camera preview](README.md) and the [full replay](docs/TOWER.md). The last placement stays unconfirmed.
 - Compared a [recorded tower move](docs/TOWER.md) with the separate simulation results. The [failure notes](docs/FAILURES.md) show what happens when the tracker loses sight of a lifted block.
 - Added a [handoff check](docs/TEAMMATES.md#when-one-block-loses-a-side-view) for a change in which blocks can be used as targets.
 - Replaced fixed addresses in the [archived launcher](integration/twin_v5_files/twin.sh) and made [optional software paths](versions/v3/scripts/prepare_yoloe_rocm.py) local to the machine.

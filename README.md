@@ -1,14 +1,14 @@
 # WP3 · Block perception for the xArm 6
 
-Put three blocks next to each other and look down at them. If they’re the same height, the depth camera sees one flat surface. Colour helps, but two stripes on a single block can fool it.
+Pull a block out of the tower and put it on top. While your hand covers the gap, how does the robot know it’s still the same number of blocks?
 
-My part of Lancaster’s ENGR7001 Project 7 is the perception for an xArm 6. I use the wrist camera to find the top faces and the fixed cameras to check where one block ends and the next starts. The digital twin needs the position, angle and size of each block, along with what the cameras couldn’t resolve.
+I work on perception for Lancaster’s ENGR7001 Project 7. The wrist camera looks down at the blocks. Two fixed cameras help me check where one block ends and the next starts. For the xArm 6 digital twin I need each block’s position, angle and size, and a way to flag what I can’t see.
 
-[Run the example](#run-the-synthetic-demo) · [Results](docs/RESULTS.md) · [Where it fails](docs/FAILURES.md) · [What goes to the twin](docs/TEAMMATES.md)
+[![Side, wrist and tripod views alongside a tower model that remembers the first two gaps and checks the new positions on top](media/tower-memory.gif)](docs/TOWER.md)
 
-![Wrist and tripod views of three touching blocks, with a separate outline and track number for each](media/wp3-three-touching-blocks.gif)
+*Offline replay of the 17 December game. Red marks a gap the cameras saw. Amber marks one the tracker inferred. Green shows a position it saved on top.*
 
-*Recorded lab footage. [V2 replay](VERIFICATION.md#replay-and-synthetic-checks) of three stationary blocks. The outlines show where the detector split the surface.*
+[All six pulls · 41-second GIF](docs/TOWER.md) · [Full resolution MP4](media/tower-memory.mp4) · [Run the example](#run-the-synthetic-demo) · [Results](docs/RESULTS.md) · [Where it fails](docs/FAILURES.md)
 
 ## Run the synthetic demo
 
@@ -30,12 +30,12 @@ The last command checks the output against the [saved results for six methods on
 ## What the cameras measured
 
 - **Live lab run.** With the blocks still and the arm simulated, the same four IDs lasted [30 minutes](docs/RESULTS.md#camera-timing-and-scene-timing). The views still disagreed by about 27 mm. Before I’d use a position for a pick, I’d check it against a separate measurement in the robot’s frame.
-- **Recording.** On a clip used to tune the earlier detector, it counted [three touching blocks in 135 of 141 frames](docs/RESULTS.md#front-page-results) and was unsure in the other six.
+- **Recording.** The earlier detector counted [three touching blocks in 135 of 141 frames](docs/RESULTS.md#front-page-results) and was unsure in the other six. I used that clip for tuning. [Watch a separate stationary replay](docs/RESULTS.md#three-touching-blocks).
 - **Software test.** The twin received [all 25 active observations](docs/RESULTS.md#front-page-results). We still need to measure how old a position is when the controller actually uses it.
 
 ## Tower tracker · offline development on one recorded game
 
-Pull a block out of the bottom and put it on top. If the camera can’t see the gap, the same block can end up in memory twice.
+If I add a block on top and keep its old position as well, I’ve counted it twice. The hard part is working out which position to clear.
 
 For the [tower replay](docs/TOWER.md) I start with a full set and keep track of what’s in the tower, in the hand and on the table. The tracker uses saved detections and changes in the side views to work out which slot emptied.
 
@@ -45,4 +45,4 @@ Its first choice matched [all six reference labels](docs/TOWER.md#which-source-r
 
 I’m Shadi Hamadamin. I look after perception (WP3) and worked with Hazem on the link to his digital twin (WP2). Ant Royster leads planning and fixtures (WP5). [Project credits and sources](INVENTORY.md).
 
-[How it works](docs/HOW_IT_WORKS.md) · [Which version to run](versions/README.md) · [C++ build](docs/CPP.md) · [Changelog](CHANGELOG.md) · [All guides](docs/README.md)
+[What goes to the twin](docs/TEAMMATES.md) · [How it works](docs/HOW_IT_WORKS.md) · [Which version to run](versions/README.md) · [C++ build](docs/CPP.md) · [Changelog](CHANGELOG.md) · [All guides](docs/README.md)
