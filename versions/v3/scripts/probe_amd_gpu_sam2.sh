@@ -2,7 +2,7 @@
 set -euo pipefail
 
 echo "=== AMD RX 7650 GRE (gfx1102) GPU / SAM2 / ONNX Probe ==="
-VENV_PY="/home/engr7001/wp3-lab-staging/gpu-check/.venv/bin/python"
+VENV_PY="${WP3_ROCM_VENV:-$HOME/wp3-lab-staging/gpu-check/.venv}/bin/python"
 PY_BIN="python3"
 if [[ -x "$VENV_PY" ]]; then
     PY_BIN="$VENV_PY"

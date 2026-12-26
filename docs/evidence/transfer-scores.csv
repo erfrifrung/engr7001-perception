@@ -1,0 +1,7 @@
+simulation,question,method,cases,right,wrong,withheld,controls,final_false_controls,ever_false_controls
+Last,source,v34_single,240,106,2,132,76,0,
+Last,source,v34_all_including_singles,366,125,3,238,76,0,
+Practice,destination,original,240,149,1,90,112,0,0
+Practice,destination,all_hints,240,224,1,15,112,2,5
+Practice,destination,supported,240,171,0,69,112,0,1
+Practice,destination,settled,240,29,0,211,112,0,0

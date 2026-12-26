@@ -11,7 +11,11 @@
 | Stationary baseline overview image | Three-camera stationary baseline still showing wrist, tripod and third RGB views, published WP3 `jenga_table` poses (`B01`–`B03`), and a separate illustrative WP2 xArm 6 reference view. |
 | Twin-facing additions | Shadi’s handoff identifies the standalone `fit_table_tf.py`, `wp3_table_tf.py`, `wp3_link.py`, `wp3_scene_bridge.py` and `test_wp3_offline.py` as WP3 additions to Hazem’s twin. Includes the WP3 RViz display configuration. |
 
-V1 draws on the earlier WP3 heightmap and RGB seam experiments, as well as geometry from the tabletop perception prototype. The heightmap experiments credit the Song et al. orthographic heightmap approach in the source. Policy and comparator names preserve the distinctions in the original research snapshots. Original package maintainer and license metadata are retained. The portfolio does not add licensing terms for other contributors’ work.
+V1 draws on the earlier WP3 heightmap and RGB seam experiments, as well as geometry from the tabletop perception prototype. The heightmap experiments credit the Song et al. orthographic heightmap approach in the source. Policy and comparator names preserve the distinctions in the original research snapshots. The maintainer now uses a no-reply address in the native package. The original metadata and contributor credits remain in the commit history. The portfolio does not add licensing terms for other contributors’ work.
+
+## Project credits
+
+Shadi Hamadamin leads WP3 and worked with Hazem on the perception interface. The commit history includes the original author, co-author and assistance credits. The [tower comparison](docs/TOWER.md) explains how the reference labels were produced and where the comparison falls short.
 
 ## Original upstream
 

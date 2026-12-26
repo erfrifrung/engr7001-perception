@@ -1,4 +1,4 @@
-"""Unit & regression tests for Opus 5.5 speedups: fast_ops parity, temporal skip/warm-start, ROI alignment & async IO."""
+"""Regression checks for fast_ops parity, temporal skip/warm-start, ROI alignment & async IO."""
 from __future__ import annotations
 
 import json

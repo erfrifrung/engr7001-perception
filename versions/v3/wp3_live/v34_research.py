@@ -1,7 +1,7 @@
 """WP3 V3.4 Research Upgrades: Purely Geometric, Learning-Free, Fail-Closed Perception Modules.
 
-Implements four toggleable non-ML methodologies grounded in 2023-2026 robotics literature and
-co-designed with Claude Opus & Astra red-team guardrails:
+Four optional methods use the geometric checks described below.
+Each method has a separate regression test.
 
   1. ObliqueBiasCompensator (`enable_oblique_bias_comp`)
      Calibrated per-camera planar depth-bias compensation b_c(x, y) = a*x + b*y + e fitted from
@@ -221,7 +221,7 @@ def gnc_irls_refine_cuboid_top(
     """Bounded GNC-GM + Huber-IRLS refinement of a fitted cuboid top (fixed dimensions).
 
     Returns (refined_fit_or_init, diag). Never invents a fit when degenerate; falls back cleanly
-    to init_fit (or flags ambiguous) when conditioning or inlier support fails Astra/Claude guardrails.
+    to init_fit (or flags ambiguous) when conditioning or inlier support fails the acceptance checks.
     """
     n_pts = len(points_xyz)
     if init_fit is None or n_pts < 40:
@@ -383,7 +383,7 @@ class ViewEvidenceGrid:
 class EvidentialFreeSpaceMap:
     """Drop-in multi-view upgrade for FreeSpaceMap using correlation-discounted Yager DST fusion.
 
-    Asymmetric safety guarantees (Astra + Claude kill-test compliant):
+    Asymmetric occupancy rules:
       - Missing / invalid / NaN depth produces pure ignorance m = (0, 0, 1), NEVER votes free.
       - Correlated camera discount gamma = 0.7 prevents 3 cameras from manufacturing fake certainty.
       - ANY single fresh camera observing occupied height (o_c >= veto_occ_thr) VETOES retirement.
@@ -608,7 +608,7 @@ class SymmetryLieKalmanFilter:
 
         K = P_pred @ S_inv
         x_new = st.x + (K @ nu)
-        # Wrap-boundary guard (Claude guardrail): within 5 deg of P/2 boundary, pass yaw unfiltered
+        # Wrap-boundary guard: within 5 deg of P/2 boundary, pass yaw unfiltered
         near_wrap = abs(abs(self._wrap_period(float(z[3]), period)) - 0.5 * period) < math.radians(5.0)
         if near_wrap:
             x_new[3] = z[3]

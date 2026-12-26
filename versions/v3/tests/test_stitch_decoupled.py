@@ -14,7 +14,7 @@ for p in (IMPL_ROOT, IMPL_ROOT / "scripts", IMPL_ROOT / "ros2_ws" / "src" / "wp3
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import rclpy
+rclpy = pytest.importorskip("rclpy", reason="Stitch timer needs the ROS 2 Python runtime")
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy

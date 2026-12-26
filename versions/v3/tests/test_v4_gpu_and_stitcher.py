@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
-from scripts.register_board import fit_board_camera_single_frame
 from wp3_live.arm_fk_mask import (
     compute_arm_capsules,
     filter_points_outside_capsules_np,
@@ -239,6 +239,9 @@ def test_rocm_probe_graceful_fallback():
 
 
 def test_register_board_thickness_offset():
+    pytest.importorskip("rclpy", reason="The board registration script imports ROS 2")
+    from scripts.register_board import fit_board_camera_single_frame
+
     # Render a sharp synthetic 8x6 checkerboard (9x7 squares, 20 mm pitch) at known T_table_cam
     pitch = 0.020
     sq = 24

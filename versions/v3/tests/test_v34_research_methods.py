@@ -1,4 +1,4 @@
-"""V3.4 Non-ML Research Upgrades — Astra & Claude Red-Team Kill Tests."""
+"""Regression tests for the four optional V3.4 methods."""
 from __future__ import annotations
 
 import math
@@ -31,7 +31,7 @@ CUBE = BlockSpec(name="wooden_cube_45", length_m=0.045, width_m=0.045, height_m=
 
 
 def test_oblique_bias_comp_reduces_plane_error_and_never_shrinks_occupancy():
-    """Astra kill test #1: >=20% Z error reduction on held-out oblique plane, asymmetric occ clamp, drift bypass."""
+    """Test #1: >=20% Z error reduction on held-out oblique plane, asymmetric occ clamp, drift bypass."""
     rng = np.random.default_rng(101)
     xs = rng.uniform(-0.15, 0.15, 3000)
     ys = rng.uniform(-0.15, 0.15, 3000)
@@ -71,7 +71,7 @@ def test_oblique_bias_comp_reduces_plane_error_and_never_shrinks_occupancy():
 
 
 def test_gnc_irls_resists_structured_outliers_and_rejects_unobservable_sliver():
-    """Astra kill test #2: GNC-GM + Huber-IRLS suppresses structured outliers, stays <3 ms, rejects ill-conditioned sliver."""
+    """Test #2: GNC-GM + Huber-IRLS suppresses structured outliers, stays <3 ms, rejects ill-conditioned sliver."""
     rng = np.random.default_rng(202)
     yaw_true = math.radians(22.0)
     c, s = math.cos(yaw_true), math.sin(yaw_true)
@@ -103,7 +103,7 @@ def test_gnc_irls_resists_structured_outliers_and_rejects_unobservable_sliver():
 
 
 def test_evidential_free_space_single_cam_veto_and_invalid_depth_never_clears():
-    """Astra kill test #3: zero false-clear when 1 camera sees obstacle or depth is NaN; multi-view clears genuine empty."""
+    """Test #3: zero false-clear when 1 camera sees obstacle or depth is NaN; multi-view clears genuine empty."""
     grid = HeightmapGrid.from_roi((-0.16, -0.16), (0.16, 0.16), 0.004)
     h_empty = np.zeros((grid.ny, grid.nx), dtype=np.float32)
     h_occ = np.full((grid.ny, grid.nx), 0.016, dtype=np.float32)
@@ -141,7 +141,7 @@ def test_evidential_free_space_single_cam_veto_and_invalid_depth_never_clears():
 
 
 def test_lie_kf_reduces_stationary_jitter_and_resets_zero_lag_on_abrupt_move():
-    """Astra kill test #4: stationary jitter cut >25%, 5 cm abrupt move resets in 1 frame (0 lag), 45 deg cube wrap safe."""
+    """Test #4: stationary jitter cut >25%, 5 cm abrupt move resets in 1 frame (0 lag), 45 deg cube wrap safe."""
     rng = np.random.default_rng(404)
     kf = SymmetryLieKalmanFilter()
     raw_xy, filt_xy = [], []

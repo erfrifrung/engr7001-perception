@@ -6,7 +6,7 @@
 #   bash twin.sh --no-mock       simulation without the mock blocks
 #   bash twin.sh --wp3           blocks from the live WP3 perception node (needs ros/wp3_table_tf.yaml)
 #   bash twin.sh --wp3 --manual-table   live WP3 with the manual, UNCALIBRATED table guess (explicit opt-in)
-#   bash twin.sh --real          the REAL arm (asks YES first; top speed 30 mm/s unless --speed is given)
+#   bash twin.sh --real          requires ROBOT_IP for the REAL arm (asks YES first; top speed 30 mm/s unless --speed is given)
 #   bash twin.sh --rviz          also show RViz (for debugging)
 #
 # It starts, in order: the arm (simulated or real) with MoveIt, the scene, the Etee bridge, the hold node,
@@ -48,7 +48,8 @@ for port in 9090 8000; do
 done
 ros2 pkg prefix rosbridge_server >/dev/null 2>&1 || die "rosbridge is missing: sudo apt install -y ros-jazzy-rosbridge-suite"
 if [ $REAL = 1 ]; then
-  ping -c 1 -W 2 192.168.1.214 >/dev/null 2>&1 || die "Cannot reach the arm at 192.168.1.214 (cable, power, laptop IP 192.168.1.10)."
+  [[ ${ROBOT_IP:-} =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "Set ROBOT_IP to the lab arm IPv4 address for --real."
+  ping -c 1 -W 2 "$ROBOT_IP" >/dev/null 2>&1 || die "Cannot reach the configured arm. Check the cable, power and network."
   echo "REAL ARM at up to $(python3 -c "print(round($SPEED*1000))") mm/s. Supervisor present, E-stop in reach, workspace clear?"
   read -r -p "Type YES to start: " ok; [ "$ok" = "YES" ] || exit 0
 fi
@@ -58,7 +59,7 @@ trap 'trap - EXIT INT TERM; say "stopping everything ..."; kill 0 2>/dev/null; w
 
 # ---------------------------------------------------------------- 1. arm + MoveIt, RViz hidden
 if [ $REAL = 1 ]; then
-  LAUNCH=(xarm_moveit_config xarm6_moveit_realmove.launch.py robot_ip:=192.168.1.214 add_gripper:=true)
+  LAUNCH=(xarm_moveit_config xarm6_moveit_realmove.launch.py "robot_ip:=$ROBOT_IP" add_gripper:=true)
 else
   LAUNCH=(xarm_moveit_config xarm6_moveit_fake.launch.py add_gripper:=true)
 fi

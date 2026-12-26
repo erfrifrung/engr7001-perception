@@ -2,7 +2,7 @@
  "meta": {
   "seed": 7001,
   "quick": false,
-  "wp3_root": "/home/claude/engr7001-perception/versions/v3",
+  "wp3_root": "versions/v3",
   "wp3_commit": "308f663",
   "python": "3.13.18",
   "numpy": "2.5.3",

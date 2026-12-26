@@ -1,0 +1,6 @@
+synthetic_input,updates,eligible_set_changes,first_block_always_eligible
+steady,60,0,yes
+side_support_lost_once,60,2,yes
+side_support_lost_four_times,60,8,yes
+missing_for_ten_updates,60,2,yes
+shift_10_mm,60,2,yes

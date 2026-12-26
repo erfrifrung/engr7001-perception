@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Bugs & Requirement Gaps Caught and Fixed Tonight (with Regression Tests)
+## 1. Bugs & Requirement Gaps Caught and Fixed on 8 December (with Regression Tests)
 
 | ID / Req | Root Cause Found | Fix Applied | Regression Test |
 |---|---|---|---|
@@ -74,7 +74,7 @@
   - Zero crashes on all-zero depth & all-65535 saturated depth.
   - Single-camera drop: cleanly fell back `dual_view -> wrist_only`.
   - Steady soak track-ID churn: **0** (`steady_unique_track_id_sets=1`), memory leak: **0.0 MB** (`rss_delta_mb=0.0`).
-  - *WSL2 Virtualized IPC Timing Note:* Inside virtualized WSL2 Hyper-V VM with Python mock image serialization, multi-process soak measured `4.75 Hz` / `199.7 ms` p50 (down from `245.7 ms` prior to `KEEP_LAST 1`). Bare-metal Ubuntu 24.04 desktop + C++ `realsense2_camera_node` + RX 7650 GRE ROCm live `<= 150 ms` p95 / `>= 12 Hz` remains a **physical lab verification gate** for tomorrow.
+  - *WSL2 Virtualized IPC Timing Note:* Inside virtualized WSL2 Hyper-V VM with Python mock image serialization, multi-process soak measured `4.75 Hz` / `199.7 ms` p50 (down from `245.7 ms` prior to `KEEP_LAST 1`). Bare-metal Ubuntu 24.04 desktop + C++ `realsense2_camera_node` + RX 7650 GRE ROCm live `<= 150 ms` p95 / `>= 12 Hz` remains a **physical lab verification gate** for a later lab trial.
 
 ### 2.4 Real 2 Dec 3-Camera Lab Bag Replay (`real_2dec_bag_replay.json`)
 - **Dataset:** `raw_20261202_201409_0.db3` (10.6 GB, 3 live RealSense D435/D435i cameras: `wrist` + `tripod` + `third`) + 1 Dec board calibration (`wp3_board_20261201_131549`).
@@ -94,21 +94,21 @@
 | **TR-1** | XY ≤ 3.0 mm | Suite A Kabsch p95 = 0.94 mm (100% ≤3 mm); Suite B Jenga p95 = 0.11 mm, Cube p95 = 0.44 mm; Real 2 Dec bag σ_xy = 0.11–0.15 mm | **PASS (Offline/Bag); Lab Caliper GT Pending** |
 | **TR-2** | \|Δz\| ≤ 2.0 mm | Suite A Kabsch p95 = 0.99 mm (99.99% ≤2 mm); Suite B 1/2/3-layer stack Z err = 0.00 mm; Real 2 Dec bag σ_z = 0.05–0.06 mm | **PASS (Offline/Bag); Lab Caliper GT Pending** |
 | **TR-3** | Yaw ≤ 2.0° mod sym | **F5 FIXED:** Suite B Jenga p95 = 0.094° (max 0.11°), Cube p95 = 0.069° (max 0.15°); `test_off_row_block_keeps_its_yaw` strict PASS; Real 2 Dec bag σ_yaw = 0.004–0.70° | **PASS (Offline/Bag); Lab Caliper GT Pending** |
-| **TR-5** | Pose age p95 ≤ 150 ms | Compute p50 = 25–35 ms (p95 = 57–95 ms on real 2 Dec bag); `KEEP_LAST(1)` applied; Suite C fresh cases 123–145 ms | **COMPUTE PASS; Bare-Metal ROCm Lab Soak Tomorrow** |
-| **TR-6** | ≥ 12 Hz, heartbeat ≤ 0.25 s | Live compute budget ~29 Hz (34 ms p50); heartbeat timer verified in `live_node.py` | **COMPUTE PASS; Bare-Metal Lab Verify Tomorrow** |
+| **TR-5** | Pose age p95 ≤ 150 ms | Compute p50 = 25–35 ms (p95 = 57–95 ms on real 2 Dec bag); `KEEP_LAST(1)` applied; Suite C fresh cases 123–145 ms | **COMPUTE PASS; hardware soak pending in this report** |
+| **TR-6** | ≥ 12 Hz, heartbeat ≤ 0.25 s | Live compute budget ~29 Hz (34 ms p50); heartbeat timer verified in `live_node.py` | **COMPUTE PASS; lab verification pending in this report** |
 | **TR-7** | Hidden block STALE ≥ 10 s | Suite C **10.5 s continuous occlusion PASS** (`present=True`, `state="STALE"`, `commit_eligible=False`), retired cleanly on observed-free removal | **PASS (Live ROS 2 Jazzy)** |
 | **TR-8** | Stable track IDs | Suite C Case 1->4 same `track_id=1`; 12 s soak `unique_id_sets=1`; merge-overlapping active | **PASS (Live ROS 2 Jazzy)** |
 | **TR-9** | Honest uncertainty | Suite B flush-touching pairs: 0 hallucinations (5/5 honest-or-exact both profiles); Suite C occluded/ambiguous `allow_commit=False` | **PASS** |
 | **TR-10** | Camera mismatch isolation | `TablePlaneCheck` + **NEW `cross_view_disagreement`** catching in-plane pans/slides (`>15 mm`) in `/wp3_live/health` | **PASS (Unit + Synthetic + 2 Dec Bag)** |
 | **TR-11** | Live recalibration reset | Suite C 8 mm `/tf_static` shift bumped `suite_c_cal_v1 -> #r1` and cleared old Twin bridge obstacles | **PASS (Live ROS 2 Jazzy)** |
-| **TR-12** | Dynamic wrist TF | **F7 FIXED:** `register_board.py` persists `joint_positions` into `current_board_tf.json`; `wrist_mount_tf.py` `cal_pose()` uses it | **PASS (Code/Unit); Lab Arm-Sweep Verify Tomorrow** |
+| **TR-12** | Dynamic wrist TF | **F7 FIXED:** `register_board.py` persists `joint_positions` into `current_board_tf.json`; `wrist_mount_tf.py` `cal_pose()` uses it | **PASS (Code/Unit); arm sweep pending in this report** |
 | **TR-13** | 180° flip guard | Suite A 50,000 flipped registrations: **100.0% caught**; `test_register_board_reports_a_seed_that_flipped_the_board` PASS | **PASS** |
 | **TR-14** | Zero MoveIt imports | `verify_zero_moveit.py`: **PASS (0 references)** | **PASS** |
 | **TR-15..17** | Fail-closed Twin bridge | Suite C Case 2 (`bridge_froze_on_stale=True`, obstacle kept); Suite A D4 250k fuzz (0 crashes, 0 NaN/Inf, 0 sym churn); `etee_hold.py` 0 diff | **PASS** |
 
 ---
 
-## 4. Tomorrow Morning Physical Lab Checklist (Hardware-Only Items)
+## 4. Physical Lab Checklist (Hardware-Only Items)
 
 1. **Pull `release/wp3-twin-8dec-verified`** on both repos (or restore from `lab_8dec_verified/*.bundle` via `RUNBOOK_8DEC_VERIFIED.md`).
 2. **Pre-flight Hardware Check:** Confirm `lsusb -t` shows all 3 RealSense cameras on `5000M`, `rocm-smi` healthy, `last_camera_cal.txt` -> `wp3_board_20261201_131549`, and `wp3_table_tf.yaml` active.

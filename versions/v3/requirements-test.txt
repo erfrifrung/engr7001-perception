@@ -1,0 +1,6 @@
+numpy
+scipy
+opencv-python-headless
+pytest>=8
+pybind11
+PyYAML

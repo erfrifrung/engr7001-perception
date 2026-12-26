@@ -1,4 +1,4 @@
-"""Astra red-team regression tests for WP3 (pure Python; rclpy stubbed for imports only).
+"""Calibration regression tests for WP3 (pure Python; rclpy stubbed for imports only).
 
 Fixed findings are plain tests; open findings are strict xfails (a fix flips them, so the marker is removed on
 purpose). Numbers: scripts/astra_monte_carlo.py; write-up: engr7001-digital-twin docs/ASTRA_AUDIT_REPORT.md.

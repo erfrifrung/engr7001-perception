@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ENGR7001 WP3 — Non-ML Multi-View Geometric Perception &amp; Digital Twin Verification</title>
+<title>ENGR7001 WP3 · Camera and twin checks · 8 December 2026</title>
 <style>
   :root {
     --bg: #070d19;
@@ -127,36 +127,36 @@
 
 <main>
   <section id="overview" style="margin-top: 6px;">
-    <h1>Learning-Free Multi-View Geometric Perception for Shared-Autonomy Manipulation</h1>
+    <h1>How the cameras see the blocks</h1>
     <p class="sub">
-      Work Package 3 (Shadi Hamadamin) integrated with Hazem's Digital Twin (WP2) and WP5 Motion Planning on
-      3× Intel RealSense D435/D435i (overhead wrist + oblique tripod + oblique third), Ubuntu 24.04 / ROS 2 Jazzy.
-      Zero ML weights, zero LLM runtime dependencies, zero MoveIt imports, fail-closed safety architecture.
+      Shadi Hamadamin, WP3. I worked on perception and the connection to Hazem’s twin (WP2) and Ant’s planning work (WP5).
+      The wrist camera looks down. Two fixed cameras look across the table.
+      This page covers the 8 December software checks. See the <a href="../RESULTS.md">results guide</a> for later lab measurements.
     </p>
     <div class="banner">
-      <strong>Epistemic Honesty &amp; Evidence Scope:</strong> Every metric on this page is loaded directly from verified JSON/JSONL runs
+      <strong>Evidence from the 8 December checks.</strong> The results below cover <a href="../verification_8dec/suite_a_million_mc.json">simulation</a>, <a href="../verification_8dec/suite_b_synthetic_ablation.json">synthetic scenes</a>, the <a href="../verification_8dec/suite_c_ros2_report.json">ROS test</a> and a <a href="../verification_8dec/real_2dec_bag_replay.json">recording</a>
       (1,000,000 Monte Carlo &amp; fuzz trials, 270 synthetic RGB-D trials, multi-process ROS 2 Jazzy <code>ROS_DOMAIN_ID=88</code> traces,
-      and 80 real 3-camera lab frames from <code>raw_20261202_201409_0.db3</code>). Bare-metal Ubuntu/ROCm live <code>&le;150 ms</code> p95 soak,
-      physical caliper metrology (<code>gt_metrology_4dec.csv</code>), and live <code>--real</code> pick/place remain explicitly marked as
-      <strong>Physical Lab Hardware Gates</strong> for tomorrow's session.
+      and 80 three-camera frames from 2 December). At that stage the live timing target,
+      physical measurements and a live pick still needed
+      <strong>separate lab tests</strong>.
     </div>
 
     <div class="grid g4" style="margin-top: 18px;" id="kpi-grid"></div>
     <div class="card" style="margin-top: 14px; border-color: rgba(251,113,133,0.45); background: rgba(251,113,133,0.06);">
-      <h3 style="color: var(--rose); margin-bottom: 6px;">Red-Team Limitations &amp; Known Weaknesses (Read Alongside KPIs &mdash; Astra Critique)</h3>
+      <h3 style="color: var(--rose); margin-bottom: 6px;">Where the checks fell short</h3>
       <ul style="font-size: 0.84rem; color: var(--text); padding-left: 18px; display: grid; gap: 4px;">
         <li><strong>AB2 GNC-IRLS Orientation Limit [SYNTHETIC]:</strong> Cuts outlier XY p95 by -49% and Z p95 by -42.6%, but <code>yaw p95</code> remained <strong>38.8&deg;</strong> on 15% asymmetric corner outlier clouds &mdash; GNC-IRLS alone cannot rescue orientation under gross one-sided corner contamination.</li>
         <li><strong>Statistical Denominator Honesty:</strong> 0 failures across 20 independent adversarial trials implies a one-sided 95% Clopper&ndash;Pearson upper failure-rate bound of <strong>13.9%</strong> (<code>1 - 0.05^(1/20)</code>); 0 observed failures is a gate, not a proof.</li>
-        <li><strong>Default-Off Safety Parity:</strong> All 4 V3.4 flags remain <code>default=False</code> until bare-metal Ubuntu/ROCm lab hardware gates (&le;150 ms p95, caliper <code>gt_metrology_4dec.csv</code>, live <code>--real</code> pick/place) pass tomorrow.</li>
+        <li><strong>Default-Off Safety Parity:</strong> All 4 V3.4 flags remain <code>default=False</code> until bare-metal Ubuntu/ROCm lab hardware gates (&le;150 ms p95, caliper <code>gt_metrology_4dec.csv</code>, live <code>--real</code> pick/place) pass in the lab.</li>
       </ul>
     </div>
   </section>
 
   <section id="v34">
-    <h2>V3.4 Non-ML Research Upgrades (2023&ndash;2026 Literature &times; Astra/Claude Co-Design)</h2>
+    <h2>What changed in V3.4</h2>
     <p class="sub">
-      Four toggleable purely geometric/probabilistic modules added on top of V3.3 (<code>wp3_live/v34_research.py</code>),
-      each gated by pre-registered Astra red-team kill tests before default enablement. Click any module to inspect its math, literature anchor, and guardrails.
+      V3.4 added four optional methods in <a href="../../versions/v3/wp3_live/v34_research.py"><code>v34_research.py</code></a>.
+      Open a method for its assumptions and equations. The <a href="../verification_8dec/v34_ab_ablation.json">comparison results</a> include cases where the change made things worse.
     </p>
     <div class="grid g2" style="margin-top: 16px;" id="v34-cards"></div>
   </section>
@@ -219,10 +219,10 @@
   </section>
 
   <section id="critique">
-    <h2>Adversarial Red-Team Critique &amp; Engineering Self-Audit (Astra &amp; Claude Opus)</h2>
+    <h2>What broke and what still needs testing</h2>
     <p class="sub">
-      A rigorous engineering site must expose its own failure modes, not hide them. Below are the hardest critiques from
-      ChatGPT Astra (<code>gpt-6-astra</code>) and Claude Opus (<code>claude-opus-native</code>), what broke during testing, what was fixed, and what remains open for lab hardware tomorrow.
+      The isolated tests missed problems that showed up when the modules ran together.
+      These were the fixes and open checks at the time of the 8 December build.
     </p>
     <div class="card" style="margin-top: 14px;" id="critique-list"></div>
   </section>
@@ -496,22 +496,22 @@ const critiques = [
     body: "Live ROS 2 Jazzy dual_view testing caught two genuine production bugs invisible to unit tests: (1) ROS 2 CameraInfo delivers a 1D 9-element K array, crashing 2D K[0,0] indexing in cross_view_disagreement; (2) timer + guard_condition reentrancy and <0.5 s wall-clock steps triggered WP3TemporalTracker.reset(), wiping all obstacles mid-occlusion. Both fixed with reshape(3,3), non-reentrant _tick_lock, and <0.5 s monotonic clamping (+ regression tests)."
   },
   {
-    cls: "resolved", tag: "CAUGHT & FIXED (Astra GNC Kill Test)",
-    title: "Initial GNC-IRLS failed Astra's outlier kill test (-0.1% XY reduction, 3.57 ms p99)",
+    cls: "resolved", tag: "Fixed in the outlier test",
+    title: "Initial GNC-IRLS failed the outlier test (-0.1% XY reduction, 3.57 ms p99)",
     body: "Initializing GNC-GM from fit_cuboid_top's 4..96% box center failed on one-sided 15% outlier tails because the initial box center was already pulled +6 mm toward the outliers. Switching to a 50%-breakdown median(xy) seed + fast weighted-inlier mean (4 iters, 384 pts) directly addressed both outlier pull and compute latency."
   },
   {
-    cls: "resolved", tag: "CAUGHT & FIXED (Astra Audit + Real 2 Dec Bag)",
+    cls: "resolved", tag: "Checked on the 2 December recording",
     title: "Correlated cameras, misleading 0.0 mm disagreement, and linear 0°/90° wraparound",
-    body: "Astra flagged three subtle traps: (a) 3 RealSense cameras share correlated calibration/IR errors, so EvidentialFreeSpaceMap discounts every camera by γ=0.7 and applies Yager's rule (conflict→unk) + single-camera obstacle veto; (b) missing corroborating depth now returns max_mm=None / status='no_corroborating_depth' instead of a misleading 0.0 mm; (c) linear yaw std miscounted Cube #2 at 0°/90° as 13–28° jitter until replaced with circular symmetry-folded std."
+    body: "The review flagged three issues. (a) 3 RealSense cameras share correlated calibration/IR errors, so EvidentialFreeSpaceMap discounts every camera by γ=0.7 and applies Yager's rule (conflict→unk) + single-camera obstacle veto; (b) missing corroborating depth now returns max_mm=None / status='no_corroborating_depth' instead of a misleading 0.0 mm; (c) linear yaw std miscounted Cube #2 at 0°/90° as 13–28° jitter until replaced with circular symmetry-folded std."
   },
   {
-    cls: "resolved", tag: "CAUGHT & FIXED (Astra Post-Ablation Audit)",
+    cls: "resolved", tag: "Fixed after comparing the methods",
     title: "Eager oblique DST deprojection (+29 ms) & per-frame overhead wrist bias regression (+147% Cube #2 σ_z)",
-    body: "Astra's post-ablation review caught two real integration bugs hidden behind sub-millisecond unit timings: (1) _build_v34_free_space eagerly deprojected tripod/third clouds even when no track was occluded; (2) ObliqueBiasCompensator refitted table bias per-frame on the overhead wrist camera, raising Cube #2 σ_z from 0.062 to 0.153 mm. Fixed via lazy oblique evaluation (0.0 ms on normal frames) and oblique-only bias compensation (primary.role != 'wrist')."
+    body: "The comparison exposed two integration bugs. (1) _build_v34_free_space eagerly deprojected tripod/third clouds even when no track was occluded; (2) ObliqueBiasCompensator refitted table bias per-frame on the overhead wrist camera, raising Cube #2 σ_z from 0.062 to 0.153 mm. Fixed via lazy oblique evaluation (0.0 ms on normal frames) and oblique-only bias compensation (primary.role != 'wrist')."
   },
   {
-    cls: "lab", tag: "OPEN HARDWARE GATE (Tomorrow's Lab Session)",
+    cls: "lab", tag: "Still open on 8 December",
     title: "WSL2 virtualized IPC cannot prove bare-metal ROCm ≤150 ms p95 or physical caliper accuracy",
     body: "Inside WSL2 Hyper-V with Python image publishers, multi-process soak measured 4.75 Hz / 199.7 ms p50 even while standalone compute is 27–35 ms p50. Likewise, gt_metrology_4dec.csv on Drive currently has only a header row. Tomorrow's lab must record a 60 s bare-metal ROCm waterfall (--advisory-mode off), measure 5 physical blocks with calipers, and verify one --real pick/place with dynamic wrist FK."
   }

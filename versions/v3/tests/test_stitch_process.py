@@ -100,8 +100,9 @@ def test_a_dead_child_falls_back_to_the_thread_worker(monkeypatch):
 
 
 def test_sigkill_mid_run_falls_back_cleanly_under_concurrent_access_and_closes_fds():
-    """Claude Opus review invariant: SIGKILL mid-run switches cleanly to thread fallback without racing or leaking FDs."""
-    fd_before = len(os.listdir('/proc/self/fd'))
+    """A process killed mid-run must switch to threads without racing or leaking file descriptors."""
+    fd_dir = '/dev/fd' if sys.platform == 'darwin' else '/proc/self/fd'
+    fd_before = len(os.listdir(fd_dir))
     st = MultiViewEnvironmentStitcher(use_gpu=False, stride=2)
     views = _views()
     w = sp.make_stitch_worker(st, log=lambda m: None)
@@ -146,7 +147,7 @@ def test_sigkill_mid_run_falls_back_cleanly_under_concurrent_access_and_closes_f
     finally:
         w.stop()
         w.stop()  # idempotent
-    fd_after = len(os.listdir('/proc/self/fd'))
+    fd_after = len(os.listdir(fd_dir))
     assert fd_after <= fd_before + 2, f'FD leak: before={fd_before}, after={fd_after}'
 
 

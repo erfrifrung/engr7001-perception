@@ -4,8 +4,8 @@ Five opt-in levers for the live pose loop and the cloud. Every lever is behind a
 so the node behaves exactly as before until you switch one on. Each lever was checked for **bit-identical
 output**: the same pose/track digest on the replay benchmark, and the same WP3C payload bytes for the cloud.
 
-Base: `claude/lab-10dec-v3.3` (Tier-C 429a704, pairing fix 5f3f410, layered cloud v3 9fa5f16).
-Branch: `claude/project-thread-xe065y`. `ros/etee_hold.py` is untouched; there is no arm motion anywhere.
+The base includes Tier C `429a704`, pairing fix `5f3f410` and layered cloud `9fa5f16`.
+The speed changes are in `bf6c8d1` and `bd1e7c9`. They leave `ros/etee_hold.py` unchanged.
 
 ## Measured gains (cloud container, no lab hardware)
 
@@ -59,8 +59,8 @@ the CPU fallback and is used only when the GPU path is not active.
 
 ```bash
 cd ~/engr7001-perception-tierc            # or wherever this branch is checked out
-git fetch origin claude/project-thread-xe065y && git checkout claude/project-thread-xe065y
-# or: git apply wp3_speedup_levers_11dec.patch on top of claude/lab-10dec-v3.3
+git merge-base --is-ancestor bd1e7c912a57995e3e81f1261b5b11f79aba82d4 HEAD || exit 1
+# This checks that both speed changes are already in this checkout.
 cd versions/v3
 bash cpp/build_cpp_core.sh                # adds -mavx2/-mfma automatically on the Ryzen; ABI_VERSION becomes 2
 python3 -c "from wp3_live.cpp_bridge import get_cpp_core as g; print(g().ABI_VERSION)"   # expect 2
