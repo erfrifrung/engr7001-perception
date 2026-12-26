@@ -4,6 +4,7 @@ The [version map](versions/README.md) explains which snapshot to run. The [resul
 
 ## 26 December 2026 · Visitor guide and offline checks
 
+- Combined the [camera checks](versions/v3/tests/test_ingest_health_11dec.py) with the [optional worker](docs/WORKERS.md). A missing timestamp or an old depth image can now stop an asynchronous result reaching the twin.
 - Added the [demo](README.md#run-the-synthetic-demo), its [saved outputs](docs/evidence/synthetic.csv), [C++ checks](docs/CPP.md) and [Ubuntu workflow](.github/workflows/offline.yml). The example runs without a robot or a ROS installation.
 - Added a [three-camera preview](README.md) and the [full replay](docs/TOWER.md). The last placement stays unconfirmed.
 - Compared a [recorded tower move](docs/TOWER.md) with the separate simulation results. The [failure notes](docs/FAILURES.md) show what happens when the tracker loses sight of a lifted block.

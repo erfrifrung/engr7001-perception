@@ -23,9 +23,10 @@ The dates below come from the source history and [prototype folders](../prototyp
 | 8 Dec | [Tier C][429a704] · C++ image intake and pixel operations | Used in [10 December timing](../docs/RESULTS.md#camera-timing-and-scene-timing) before later changes. |
 | 10 Dec | [V3.3 tag target][9fa5f16] · [timestamp pairing][5f3f410] and layered display | Later than the B2 timing, despite its date. |
 | 11 Dec | [Camera health and recovery][c6962bc] · per-camera readiness and guard against a failed update | Source underneath this demo. No exact-revision live claim. |
-| 11 Dec | [Alternative worker][f07e459] · overlapping updates from the 10 December branch | Separate experiment. It did not replace this branch’s worker. |
+| 11 Dec | [Alternative worker][f07e459] · overlapping updates from the 10 December branch | Kept as an option alongside the earlier worker. Choose one at a time. |
 | 25 Dec | [Visitor setup](../SETUP.md) and [synthetic checker](../docs/evidence/check.py) · offline start and evidence | Use this checkout for the example. |
 | 25 Dec | [Tower tracker](../docs/TOWER.md) · separate offline research on the 17 December recording | See [the failure cases](../docs/FAILURES.md). No replacement of the live tracker. |
+| 26 Dec | [Worker integration](../docs/WORKERS.md) · camera health, timing and stale replies | The serial path is still the default. Use the offline checks before comparing workers. |
 
 The V3.4 experiment name appears before the V3.3 lab tag in commit order. Use the [changelog](../CHANGELOG.md) and the hashes when reconstructing a build.
 
