@@ -9,6 +9,7 @@ Run the [striped block example](../README.md#run-the-synthetic-demo), then [foll
 - [How it works](HOW_IT_WORKS.md) · One block from depth picture to obstacle.
 - [C++](CPP.md) · Build the extension and check what ran.
 - [Results](RESULTS.md) · Compare the six methods and check lab timings.
+- [Calibration simulation](RESULTS.md#how-an-extra-prediction-affects-the-score) · How to run a small example and check the score.
 - [Tower tracker](TOWER.md) · Trace a hidden withdrawal on one recorded game.
 - [What failed](FAILURES.md) · Missed gaps, double counting and missing depth.
 - [Evidence files](evidence/README.md) · Recount the case-by-case results.

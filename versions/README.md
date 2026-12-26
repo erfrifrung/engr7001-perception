@@ -27,6 +27,7 @@ The dates below come from the source history and [prototype folders](../prototyp
 | 25 Dec | [Visitor setup](../SETUP.md) and [synthetic checker](../docs/evidence/check.py) · offline start and evidence | Use this checkout for the example. |
 | 25 Dec | [Tower tracker](../docs/TOWER.md) · separate offline research on the 17 December recording | See [the failure cases](../docs/FAILURES.md). No replacement of the live tracker. |
 | 26 Dec | [Worker integration](../docs/WORKERS.md) · camera health, timing and stale replies | The serial path is still the default. Use the offline checks before comparing workers. |
+| 26 Dec | [Calibration simulator](../docs/RESULTS.md#how-an-extra-prediction-affects-the-score) · scored poses and failed trials | Try this separately from the live node. |
 
 The V3.4 experiment name appears before the V3.3 lab tag in commit order. Use the [changelog](../CHANGELOG.md) and the hashes when reconstructing a build.
 
