@@ -1,9 +1,9 @@
-
+# Front-page results
 
 | Evidence | What was measured | What it can establish |
 |---|---|---|
 | Recording · [V2 replay](../VERIFICATION.md#replay-and-synthetic-checks) | On 19 November, three stationary blocks retained IDs B01–B03 across 60 replay updates using wrist and tripod. | The animation illustrates a split and continuity in that interval. |
-| Recording · [height-map prototype](ITERATIONS.md#L8) | Three touching blocks counted correctly on 135 of 141 frames, with six unresolved. Depth alone counted them correctly on none. | A tuning recording, separate from the animation. The published summary gives counts, with no independent position or identity checks. |
+| Recording · [height-map prototype](ITERATIONS.md#L8) | H2 gave 135 correct counts, six withheld splits and zero wrong counts in 141 frames of three touching blocks. On each withheld frame it flagged one group and gave no individual poses. Depth alone saw one region throughout. | A tuning recording, separate from the animation. The published summary gives counts, with no independent position or identity checks. |
 | Synthetic test · [V3 outputs](evidence/synthetic.csv) | Six methods across nine rendered scenes. A painted stripe can trigger a false split. | Reproducible differences in how methods use the available views. |
 | Synthetic integration test · [8 December ROS 2 handoff](WP3_TWIN_CONTRACT_AND_QUICKSTART.md#L96-L101) | The twin received 25 of 25 active observations in the WSL test on an Intel i7-1185G7. | Software delivery to a receiver. The test record does not pin the installed binaries or establish grasp performance. |
 | Live lab · [11 December run](#camera-timing-and-scene-timing) | About 18 pose updates per second over 30 minutes, four track IDs, stationary blocks, simulated arm. | Track-set stability and camera-to-publish age on that setup. Views disagreed. |
@@ -12,6 +12,18 @@
 | Synthetic test and simulation · [hidden transfers](evidence/before-transfer.csv) | Earlier offline memories kept 10 positions after moving one of nine blocks. | A failure of inventory accounting during cover. |
 | Simulation · [frozen source tracker](evidence/transfer-scores.csv) | Of 240 single pulls, 106 right, two wrong and 132 unanswered, including provisional answers. | New simulated scenes. The [landing check](TOWER.md#how-often-did-it-answer-on-new-simulated-moves) used separate development cases. |
 | Recording · [Composite comparison](evidence/depth.csv) | Three depth builds each fitted no positions on the same 16 selected stable groups. | Part of a larger recording with some fitted positions. [What failed](FAILURES.md). |
+
+## Stationary blocks and known gaps
+
+V3 tracked two stationary wooden blocks in each of three clips recorded on 19 November. Both target IDs persisted within each clip, covering **171 of 171 paired wrist frames**. Across the six tracks, median XY distance from each track’s own median centre ranged from **0.22 to 0.49 mm**. The 95th percentiles ranged from **0.75 to 1.26 mm**. This measures repeatability in table coordinates.
+
+| Reference gap | Paired frames | Median fitted gap | Difference |
+|---|---:|---:|---:|
+| 75 mm, clear gap | 66 | 77.25 mm | +2.25 mm |
+| 100 mm, spacer in place | 46 | 96.74 mm | −3.26 mm |
+| 100 mm, spacer removed | 59 | 104.71 mm | +4.71 mm |
+
+I replayed the [wooden-block profile](../versions/v3/ros2_ws/src/wp3_live_perception/config/wooden_cubes_live.json) with `merged_corroborated` and frame skipping off. I estimated each gap by projecting the centre separation onto the mean face normal and subtracting half of each block’s mean fitted side. Square orientation is [ambiguous](../versions/v3/wp3_live/contract.py#L44-L48). Each clip repeats one setup. Absolute position in the robot base frame remains unmeasured.
 
 ## Three touching blocks
 
